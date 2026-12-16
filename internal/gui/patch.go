@@ -587,7 +587,8 @@ var docMth = func() *material.Theme {
 // click outside the panel, and a centered panel with the parameter name
 // and its description.
 func (p *patchEditor) layoutDocOverlay(gtx layout.Context, th *widget.Theme) {
-	doc, ok := LookupParamDoc(p.docs, p.docKey)
+	key := p.docKey
+	doc, ok := LookupParamDoc(p.docs, key)
 	if !ok {
 		p.docKey = ""
 		return
@@ -608,6 +609,11 @@ func (p *patchEditor) layoutDocOverlay(gtx layout.Context, th *widget.Theme) {
 		if e, ok := ev.(pointer.Event); ok && e.Kind == pointer.Press {
 			p.docKey = ""
 		}
+	}
+	if p.docKey == "" {
+		// closed by a click on the scrim in this very frame: don't
+		// draw the panel anymore (use the captured key for this frame)
+		return
 	}
 
 	// panel, deferred on top of the scrim; its own hit area swallows
@@ -680,7 +686,7 @@ func (p *patchEditor) layoutDocOverlay(gtx layout.Context, th *widget.Theme) {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				// parameter name as the title, in the LED font
-				return widget.DrawPixelTextColor(gtx, p.docKey, cell, th.Label, color.NRGBA{})
+				return widget.DrawPixelTextColor(gtx, key, cell, th.Label, color.NRGBA{})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min = image.Point{}
