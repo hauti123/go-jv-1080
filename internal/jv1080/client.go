@@ -137,6 +137,56 @@ func (c *Client) ReadUserPatch(number int) (*Patch, error) {
 	return p, nil
 }
 
+// ReadPatchName reads only the 12-byte name of a patch directly from its
+// memory area and returns it. Only the user and card banks have a
+// readable patch name area; preset, GM and expansion patches are
+// addressed through the temporary patch after a program change (their
+// factory names are available via BankPatchName instead).
+func (c *Client) ReadPatchName(bank Bank, number int) (string, error) {
+	area, ok := patchNameArea(bank, number)
+	if !ok {
+		return "", fmt.Errorf("jv1080: bank %s has no readable patch name area", bank)
+	}
+	ds, err := c.request(area, 12)
+	if err != nil {
+		return "", fmt.Errorf("jv1080: read %s patch %d name: %w", bank, number, err)
+	}
+	return decodeName(ds.Data), nil
+}
+
+// patchNameArea returns the address of the 12-byte name of a patch in a
+// bank whose patches can be read directly (user and card banks).
+func patchNameArea(bank Bank, number int) (message.Address, bool) {
+	switch bank {
+	case BankUser:
+		return userPatchArea(number), true
+	case BankCardA, BankCardB:
+		return message.Address{areaCardPatch, byte(number - 1), 0x00, 0x00}, true
+	}
+	return message.Address{}, false
+}
+
+// ReadPerformanceName reads only the 12-byte name of a performance
+// directly from its memory area (user and card banks only; preset, GM and
+// expansion performances are addressed through the temporary performance
+// after a program change).
+func (c *Client) ReadPerformanceName(bank Bank, number int) (string, error) {
+	var area message.Address
+	switch bank {
+	case BankUser:
+		area = userPerformanceArea(number)
+	case BankCardA, BankCardB:
+		area = message.Address{areaCardPerformance, byte(number - 1), 0x00, 0x00}
+	default:
+		return "", fmt.Errorf("jv1080: bank %s has no readable performance name area", bank)
+	}
+	ds, err := c.request(area, 12)
+	if err != nil {
+		return "", fmt.Errorf("jv1080: read %s performance %d name: %w", bank, number, err)
+	}
+	return decodeName(ds.Data), nil
+}
+
 // DumpUserPatchBank reads all 128 user patches (the full user patch bank).
 func (c *Client) DumpUserPatchBank() ([]*Patch, error) {
 	patches := make([]*Patch, 0, 128)

@@ -42,7 +42,8 @@ type patchEditor struct {
 	envs    map[string]*widget.Envelope // block key -> envelope, e.g. "patch/temp/tone/1/pitch"
 	waves   map[int]*waveSel            // tone 1-4 -> wave group + wave number dropdowns
 	name    *widget.TextField
-	efxType int // last known EFX type (wire value 0-39), drives the efxprm knob titles
+	efxType int  // last known EFX type (wire value 0-39), drives the efxprm knob titles
+	changed bool // the user changed the current patch since it was loaded
 
 	content [5][]section // section list per tab: 0 = common, 1-4 = tone 1-4
 
@@ -118,6 +119,13 @@ func newPatchEditor(send func(key string, value any), docs map[string]string) *p
 		docs:      docs,
 		hoverTags: make(map[string]*hoverTag),
 		hover:     make(map[string]time.Time),
+	}
+	// every widget edit goes through p.send and marks the current patch
+	// as changed (dirty); device-originated updates via applyParam and
+	// loadPatch do not
+	p.send = func(key string, value any) {
+		p.changed = true
+		send(key, value)
 	}
 	p.tabs = widget.NewTabs([]string{"COMMON", "TONE 1", "TONE 2", "TONE 3", "TONE 4"})
 	p.name = widget.NewTextField("NAME", nameKey, 12)
@@ -880,13 +888,14 @@ func (p *patchEditor) layoutItemBody(gtx layout.Context, th *widget.Theme, it it
 	return layout.Dimensions{}
 }
 
-// initDevice reads the whole temporary patch once and applies every
-// parameter to its widget.
-func (p *patchEditor) initDevice(c *jv1080.Client) {
-	patch, err := c.ReadTemporaryPatch()
-	if err != nil {
-		return
-	}
+// dirty reports whether the user changed the current patch since it was
+// loaded into the editor (any widget edit); selecting another patch would
+// then discard those changes.
+func (p *patchEditor) dirty() bool { return p.changed }
+
+// loadPatch initializes all widgets with the parameters of the given patch
+// and clears the dirty flag.
+func (p *patchEditor) loadPatch(patch *jv1080.Patch) {
 	for _, param := range jv1080.ListParams() {
 		data := paramBytes(patch, param)
 		if data == nil {
@@ -896,6 +905,17 @@ func (p *patchEditor) initDevice(c *jv1080.Client) {
 			p.applyParam(param.Key, v)
 		}
 	}
+	p.changed = false
+}
+
+// initDevice reads the whole temporary patch once and applies every
+// parameter to its widget.
+func (p *patchEditor) initDevice(c *jv1080.Client) {
+	patch, err := c.ReadTemporaryPatch()
+	if err != nil {
+		return
+	}
+	p.loadPatch(patch)
 }
 
 // paramBytes extracts the raw bytes of a parameter from a patch block.

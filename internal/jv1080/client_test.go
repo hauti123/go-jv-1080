@@ -188,3 +188,22 @@ func TestPresetPatchNames(t *testing.T) {
 		}
 	}
 }
+
+func TestPatchNameArea(t *testing.T) {
+	// user and card banks have a readable patch name area
+	if area, ok := patchNameArea(BankUser, 1); !ok || area != [4]byte{0x11, 0x00, 0x00, 0x00} {
+		t.Errorf("patchNameArea(USER, 1) = %s, %v", area, ok)
+	}
+	if area, ok := patchNameArea(BankUser, 128); !ok || area != [4]byte{0x11, 0x7F, 0x00, 0x00} {
+		t.Errorf("patchNameArea(USER, 128) = %s, %v", area, ok)
+	}
+	if area, ok := patchNameArea(BankCardB, 5); !ok || area != [4]byte{0x21, 0x04, 0x00, 0x00} {
+		t.Errorf("patchNameArea(CARD-B, 5) = %s, %v", area, ok)
+	}
+	// preset, GM and expansion banks are not readable directly
+	for _, b := range []Bank{BankPresetA, BankPresetB, BankPresetC, BankGM, BankExpA, BankExpB, BankExpC, BankExpD} {
+		if _, ok := patchNameArea(b, 1); ok {
+			t.Errorf("patchNameArea(%s, 1) readable, want not readable", b)
+		}
+	}
+}
