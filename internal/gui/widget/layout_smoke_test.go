@@ -31,14 +31,20 @@ func TestLayoutSmoke(t *testing.T) {
 	if d := sw.Layout(gtx, &th); d.Size.X <= 0 || d.Size.Y <= 0 {
 		t.Errorf("switch knob dims = %v", d.Size)
 	}
+	tg := NewToggle("SWITCH", "patch/temp/tone/1/switch")
+	tg.Set(true)
+	if d := tg.Layout(gtx, &th); d.Size.X <= 0 || d.Size.Y <= 0 {
+		t.Errorf("toggle dims = %v", d.Size)
+	}
 	dd := NewDropdown("WAVE", "patch/temp/tone/1/number", []string{"001 A", "002 B", "003 C"})
 	if d := dd.Layout(gtx, &th); d.Size.X <= 0 || d.Size.Y <= 0 {
 		t.Errorf("dropdown (closed) dims = %v", d.Size)
 	}
 	dd.open = true
 	dd.Set(1)
-	if d := dd.Layout(gtx, &th); d.Size.Y <= gtx.Dp(ddButtonDp+titleDp) {
-		t.Errorf("dropdown (open) dims = %v, want taller than the box", d.Size)
+	// the open list is an overlay: the widget keeps the closed height
+	if d := dd.Layout(gtx, &th); d.Size.Y != gtx.Dp(ddButtonDp+titleDp) {
+		t.Errorf("dropdown (open) dims = %v, want box height %d (overlay, not in-flow)", d.Size, gtx.Dp(ddButtonDp+titleDp))
 	}
 	dd.open = false
 	tb := NewTabs([]string{"COMMON", "TONE 1", "TONE 2", "TONE 3", "TONE 4"})

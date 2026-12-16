@@ -27,19 +27,22 @@ type patchEditor struct {
 	tabs *widget.Tabs
 	list layout.List
 
-	knobs map[string]*widget.Knob
-	envs  map[string]*widget.Envelope // block key -> envelope, e.g. "patch/temp/tone/1/pitch"
-	waves map[int]*waveSel            // tone 1-4 -> wave group switch + wave dropdown
-	name  *widget.TextField
+	knobs   map[string]*widget.Knob
+	toggles map[string]*widget.Toggle // key -> on/off switch, e.g. "patch/temp/tone/1/switch"
+	dds     map[string]*widget.Dropdown // key -> dropdown, e.g. "patch/temp/common/efxtype"
+	envs    map[string]*widget.Envelope // block key -> envelope, e.g. "patch/temp/tone/1/pitch"
+	waves   map[int]*waveSel            // tone 1-4 -> wave group + wave number dropdowns
+	name    *widget.TextField
+	efxType int // last known EFX type (wire value 0-39), drives the efxprm knob titles
 
 	content [5][]section // section list per tab: 0 = common, 1-4 = tone 1-4
 }
 
-// waveSel holds the wave group switch knob and the wave number dropdown
+// waveSel holds the wave group dropdown and the wave number dropdown
 // of one tone, plus the last known group/groupid for applyParam.
 type waveSel struct {
-	knob           *widget.SwitchKnob
-	dd             *widget.Dropdown
+	grp            *widget.Dropdown // wave group (INT-A..EXP-D)
+	dd             *widget.Dropdown // wave number within the group
 	group, groupID int
 }
 
@@ -47,10 +50,12 @@ type waveSel struct {
 type itemKind int
 
 const (
-	itemKnob itemKind = iota // a knob, looked up in knobs by key
-	itemWave                 // the wave group switch + wave dropdown of a tone (key = "patch/temp/tone/N")
-	itemEnv                  // an envelope editor, looked up in envs by block key
-	itemText                 // the patch name field (key = "patch/temp/common/name")
+	itemKnob   itemKind = iota // a knob, looked up in knobs by key
+	itemToggle                 // an on/off switch, looked up in toggles by key
+	itemDD                     // a dropdown list, looked up in dds by key
+	itemWave                   // one line of a tone: SWITCH toggle + WAVE GRP + WAVE dropdowns (key = "patch/temp/tone/N")
+	itemEnv                    // an envelope editor, looked up in envs by block key
+	itemText                   // the patch name field (key = "patch/temp/common/name")
 )
 
 // item is one entry of a section: rows of consecutive knob items are
@@ -70,15 +75,20 @@ type section struct {
 // nameKey is the parameter key of the patch name.
 const nameKey = "patch/temp/common/name"
 
+// efxTypeKey is the parameter key of the patch EFX type (wire value 0-39).
+const efxTypeKey = "patch/temp/common/efxtype"
+
 // newPatchEditor returns the patch edit screen with all widgets created
 // and wired to the send callback.
 func newPatchEditor(send func(key string, value any)) *patchEditor {
 	p := &patchEditor{
-		send:  send,
-		knobs: make(map[string]*widget.Knob),
-		envs:  make(map[string]*widget.Envelope),
-		waves: make(map[int]*waveSel),
-		list:  layout.List{Axis: layout.Vertical},
+		send:    send,
+		knobs:   make(map[string]*widget.Knob),
+		toggles: make(map[string]*widget.Toggle),
+		dds:     make(map[string]*widget.Dropdown),
+		envs:    make(map[string]*widget.Envelope),
+		waves:   make(map[int]*waveSel),
+		list:    layout.List{Axis: layout.Vertical},
 	}
 	p.tabs = widget.NewTabs([]string{"COMMON", "TONE 1", "TONE 2", "TONE 3", "TONE 4"})
 	p.name = widget.NewTextField("NAME", nameKey, 12)
@@ -112,6 +122,32 @@ func knobTitle(block, name string) string {
 	return strings.ToUpper(name)
 }
 
+// isSwitchParam reports whether a parameter only has the values 0 and 1
+// (an on/off switch on the device).
+func isSwitchParam(param jv1080.Param) bool {
+	return param.Kind == jv1080.KindRaw && param.Min == 0 && param.Max == 1
+}
+
+// itemKindFor returns the widget kind for a parameter key: 0/1
+// parameters become on/off toggles, everything else a knob.
+func itemKindFor(key string) itemKind {
+	if param, err := jv1080.ResolveParam(key); err == nil && isSwitchParam(param) {
+		return itemToggle
+	}
+	return itemKnob
+}
+
+// addParam creates the widget for a parameter — a Toggle for 0/1
+// parameters, a knob otherwise — and wires its OnChange to send.
+func (p *patchEditor) addParam(param jv1080.Param) {
+	if isSwitchParam(param) {
+		name := param.Key[strings.LastIndex(param.Key, "/")+1:]
+		p.addToggle(param.Key, knobTitle(param.Block, name))
+		return
+	}
+	p.addKnob(param)
+}
+
 // addKnob creates a knob for a raw/bipolar/pan parameter and wires its
 // OnChange to send.
 func (p *patchEditor) addKnob(param jv1080.Param) {
@@ -130,6 +166,15 @@ func (p *patchEditor) addKnob(param jv1080.Param) {
 	p.knobs[key] = k
 }
 
+// addToggle creates an on/off switch for a 0/1 parameter (e.g. the tone
+// switch) and wires its OnChange to send the new state as a bool (the
+// device layer maps true to 1, false to 0).
+func (p *patchEditor) addToggle(key, title string) {
+	tg := widget.NewToggle(title, key)
+	tg.OnChange = func(on bool) { p.send(key, on) }
+	p.toggles[key] = tg
+}
+
 // addEnvelope creates the 4-point envelope editor for a tone sub-block
 // (pitch or tvf) and wires its OnChange to send.
 func (p *patchEditor) addEnvelope(t int, block string) {
@@ -144,8 +189,53 @@ func (p *patchEditor) addEnvelope(t int, block string) {
 	e.OnChange = func(timeKey string, timeVal int, levelKey string, levelVal int) {
 		p.send(timeKey, timeVal)
 		p.send(levelKey, levelVal)
+		// sync the knobs bound to the same parameters
+		if k, ok := p.knobs[timeKey]; ok {
+			k.Set(timeVal)
+		}
+		if k, ok := p.knobs[levelKey]; ok {
+			k.Set(levelVal)
+		}
 	}
 	p.envs[base] = e
+	// one knob per envelope parameter (t1-t4, l1-l4), laid out under the
+	// envelope widget; each knob change is mirrored into the envelope
+	for i := 0; i < 4; i++ {
+		p.addEnvPointKnob(tk[i], fmt.Sprintf("T%d", i+1))
+		p.addEnvPointKnob(lk[i], fmt.Sprintf("L%d", i+1))
+	}
+}
+
+// addEnvPointKnob creates a knob for one envelope time/level parameter.
+// Its OnChange sends the value and mirrors it into the envelope widget.
+func (p *patchEditor) addEnvPointKnob(key, title string) {
+	param, err := jv1080.ResolveParam(key)
+	if err != nil {
+		return
+	}
+	var k *widget.Knob
+	if param.Kind == jv1080.KindBipolar {
+		k = widget.NewKnob(widget.KnobBipolar, title, key, param.Min, param.Max)
+	} else {
+		k = widget.NewKnob(widget.KnobMinMax, title, key, param.Min, param.Max)
+	}
+	k.OnChange = func(v int) {
+		p.send(key, v)
+		// mirror into the envelope widget bound to the same block
+		block := key[:strings.LastIndex(key, "/")]
+		name := key[strings.LastIndex(key, "/")+1:]
+		if e, ok := p.envs[block]; ok && len(name) == 2 && (name[0] == 't' || name[0] == 'l') && name[1] >= '1' && name[1] <= '4' {
+			i := int(name[1] - '1')
+			tv, lv := e.Point(i)
+			if name[0] == 't' {
+				tv = v
+			} else {
+				lv = v
+			}
+			e.SetPoint(i, tv, lv)
+		}
+	}
+	p.knobs[key] = k
 }
 
 // addWaveSel creates the wave group switch knob (6 positions INT-A,
@@ -160,8 +250,8 @@ func (p *patchEditor) addWaveSel(t int) {
 		labels[i] = s.Label
 	}
 	w := &waveSel{}
-	w.knob = widget.NewSwitchKnob("WAVE GRP", base, labels)
-	w.knob.OnChange = func(pos int) {
+	w.grp = widget.NewDropdown("WAVE GRP", base, labels)
+	w.grp.OnChange = func(pos int) {
 		src := jv1080.WaveSourceAt(pos)
 		w.group, w.groupID = src.Group, src.GroupID
 		p.send(keyGroup, src.Group)
@@ -188,16 +278,56 @@ func numbered(name string, n int) []string {
 	return out
 }
 
-// buildCommon creates the widgets and the COMMON tab sections.
-func (p *patchEditor) buildCommon() {
-	// all common parameters except the name become knobs
-	for _, param := range jv1080.ListParams() {
-		if param.Block != "common" || param.Key == nameKey {
+// addEFXType creates the EFX type dropdown (one entry per EFX type from
+// the manual) and wires its OnChange to send the type and relabel the
+// EFXPRM knobs.
+func (p *patchEditor) addEFXType() {
+	opts := make([]string, jv1080.EFXTypeCount)
+	for i := range opts {
+		// the device display numbers the types 1-40 (manual numbering);
+		// the wire value sent is the 0-based index
+		opts[i] = fmt.Sprintf("%02d %s", i+1, jv1080.EFXTypes[i])
+	}
+	dd := widget.NewDropdown("EFX TYPE", efxTypeKey, opts)
+	dd.OnChange = func(i int) {
+		p.send(efxTypeKey, i)
+		p.applyEFXType(i)
+	}
+	p.dds[efxTypeKey] = dd
+	p.applyEFXType(0)
+}
+
+// applyEFXType relabels the 12 EFXPRM knobs with the parameter names of
+// the given EFX type (unused PRMs fall back to "PRM<n>").
+func (p *patchEditor) applyEFXType(t int) {
+	p.efxType = t
+	names := jv1080.EFXParamNames(t)
+	for i := 1; i <= 12; i++ {
+		key := commonKey(fmt.Sprintf("efxprm%d", i))
+		k, ok := p.knobs[key]
+		if !ok {
 			continue
 		}
-		p.addKnob(param)
+		if n := names[i-1]; n != "" {
+			k.Title = n
+		} else {
+			k.Title = fmt.Sprintf("PRM%d", i)
+		}
 	}
-	efx := append([]string{"efxtype"}, numbered("efxprm", 12)...)
+}
+
+// buildCommon creates the widgets and the COMMON tab sections.
+func (p *patchEditor) buildCommon() {
+	// all common parameters except the name and the EFX type become
+	// toggles (0/1) or knobs
+	for _, param := range jv1080.ListParams() {
+		if param.Block != "common" || param.Key == nameKey || param.Key == efxTypeKey {
+			continue
+		}
+		p.addParam(param)
+	}
+	p.addEFXType()
+	efx := numbered("efxprm", 12)
 	efx = append(efx, "efxout", "efxlevel", "efxchorus", "efxreverb",
 		"efxctrl1src", "efxctrl1depth", "efxctrl2src", "efxctrl2depth")
 	ctrl := []string{"assign", "legato", "bendup", "benddown", "portamento",
@@ -218,12 +348,17 @@ func (p *patchEditor) buildCommon() {
 	var secs []section
 	for _, d := range defs {
 		var items []item
+		if d.title == "EFX" {
+			// the EFX section starts with the EFX type dropdown
+			items = append(items, item{kind: itemDD, key: efxTypeKey})
+		}
 		for _, n := range d.names {
 			if n == "__name__" {
 				items = append(items, item{kind: itemText, key: nameKey})
 				continue
 			}
-			items = append(items, item{kind: itemKnob, key: commonKey(n)})
+			key := commonKey(n)
+			items = append(items, item{kind: itemKindFor(key), key: key})
 		}
 		secs = append(secs, section{title: d.title, items: items})
 	}
@@ -248,7 +383,7 @@ func (p *patchEditor) buildTone(t int) {
 		if skip[param.Key] || isEnvPoint(param.Block, name) {
 			continue
 		}
-		p.addKnob(param)
+		p.addParam(param) // 0/1 params (switch, fxmswitch, rx*) become toggles
 	}
 	lfo := []string{"wave", "keytrig", "rate", "offset", "delay", "fade", "fadetime", "sync", "pitch", "filter", "amp", "pan"}
 	ctrlNames := func() []string {
@@ -258,12 +393,14 @@ func (p *patchEditor) buildTone(t int) {
 		}
 		return out
 	}()
+	// the wave row holds the tone switch, the wave group dropdown and the
+	// wave number dropdown in one line (see layoutItem, itemWave)
 	waveItems := []item{
-		{kind: itemKnob, key: toneKey(t, "", "switch")},
 		{kind: itemWave, key: fmt.Sprintf("patch/temp/tone/%d", t)},
 	}
 	for _, n := range []string{"gain", "fxmswitch", "fxmcolor", "fxmdepth", "delaymode", "delaytime"} {
-		waveItems = append(waveItems, item{kind: itemKnob, key: toneKey(t, "", n)})
+		key := toneKey(t, "", n)
+		waveItems = append(waveItems, item{kind: itemKindFor(key), key: key})
 	}
 	defs := []struct {
 		title string
@@ -291,11 +428,18 @@ func (p *patchEditor) buildTone(t int) {
 			items = waveItems
 		} else {
 			for _, n := range d.names {
-				items = append(items, item{kind: itemKnob, key: toneKey(t, d.block, n)})
+				key := toneKey(t, d.block, n)
+				items = append(items, item{kind: itemKindFor(key), key: key})
 			}
 		}
 		if d.env {
-			items = append(items, item{kind: itemEnv, key: strings.TrimSuffix(toneKey(t, d.block, ""), "/")})
+			base := strings.TrimSuffix(toneKey(t, d.block, ""), "/")
+			items = append(items, item{kind: itemEnv, key: base})
+			// knobs for the same envelope parameters, in the rows below
+			for i := 1; i <= 4; i++ {
+				items = append(items, item{kind: itemKnob, key: fmt.Sprintf("%s/t%d", base, i)})
+				items = append(items, item{kind: itemKnob, key: fmt.Sprintf("%s/l%d", base, i)})
+			}
 		}
 		secs = append(secs, section{title: d.title, items: items})
 	}
@@ -334,10 +478,18 @@ func (p *patchEditor) ensureAllParams(secs []section, block string) []section {
 		if param.Key == nameKey || isEnvPoint(param.Block, name) || isWaveParam(param.Block, name) {
 			continue
 		}
-		if _, ok := p.knobs[param.Key]; !ok {
-			p.addKnob(param)
+		if _, ok := p.toggles[param.Key]; ok {
+			continue // already a toggle (e.g. the tone switch)
 		}
-		missing = append(missing, item{kind: itemKnob, key: param.Key})
+		if _, ok := p.dds[param.Key]; ok {
+			continue // already a dropdown (e.g. the EFX type)
+		}
+		if _, ok := p.knobs[param.Key]; !ok {
+			if _, ok := p.toggles[param.Key]; !ok {
+				p.addParam(param)
+			}
+		}
+		missing = append(missing, item{kind: itemKindFor(param.Key), key: param.Key})
 	}
 	if len(missing) > 0 {
 		secs = append(secs, section{title: "OTHER", items: missing})
@@ -380,20 +532,17 @@ func (p *patchEditor) layoutContent(gtx layout.Context, th *widget.Theme) layout
 	})
 }
 
-// layoutSection lays out one section: a title bar, then the items as
-// knob rows (consecutive knobs packed per row) and full-width rows for
-// the other item kinds.
+// layoutSection lays out one section inside a border, with the section
+// title embedded in the top border line ("|---- TITLE ---...---|").
+// The items are laid out as knob rows (consecutive knobs/toggles packed
+// per row) and full-width rows for the other item kinds.
 func (p *patchEditor) layoutSection(gtx layout.Context, th *widget.Theme, sec section) layout.Dimensions {
-	children := []layout.FlexChild{
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			cell := gtx.Dp(widget.FontCellDp)
-			sz := widget.PixelTextSize(sec.title, cell)
-			h := sz.Y + gtx.Dp(unit.Dp(8))
-			widget.Offset(gtx, 0, gtx.Dp(unit.Dp(2)), func() { widget.DrawPixelText(gtx, sec.title, cell) })
-			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, h)}
-		}),
-	}
-	perRow := max(1, gtx.Constraints.Max.X/(gtx.Dp(widget.KnobDp)+gtx.Dp(unit.Dp(12))))
+	var children []layout.FlexChild
+	// strict grid: each control occupies one cell of KnobDp + 12 dp gap,
+	// rows are left-aligned (not spread over the full width) and wrap to a
+	// new line when the controls of the section do not fit in one line
+	cellW := gtx.Dp(widget.KnobDp) + gtx.Dp(unit.Dp(12))
+	perRow := max(1, gtx.Constraints.Max.X/cellW)
 	var row []item
 	flush := func() {
 		if len(row) == 0 {
@@ -406,14 +555,19 @@ func (p *patchEditor) layoutSection(gtx layout.Context, th *widget.Theme, sec se
 			for i, it := range r {
 				it := it
 				kids[i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return p.layoutItem(gtx, th, it)
+					return layout.Inset{Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return p.layoutItem(gtx, th, it)
+					})
 				})
 			}
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceAround}.Layout(gtx, kids...)
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceEnd}.Layout(gtx, kids...)
 		}))
 	}
 	for _, it := range sec.items {
-		if it.kind == itemKnob && len(row) < perRow {
+		if it.kind == itemKnob || it.kind == itemToggle {
+			if len(row) == perRow {
+				flush() // row full: wrap to a new line
+			}
 			row = append(row, it)
 			continue
 		}
@@ -426,7 +580,29 @@ func (p *patchEditor) layoutSection(gtx layout.Context, th *widget.Theme, sec se
 		}))
 	}
 	flush()
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	// content with padding; the top inset leaves room for the title
+	// embedded in the top border
+	dims := layout.Inset{Top: unit.Dp(14), Left: unit.Dp(6), Right: unit.Dp(6), Bottom: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		d := layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+		d.Size.X = gtx.Constraints.Max.X // border spans the full width
+		return d
+	})
+	// gap above the top border, separating it from the previous section.
+	// It must sit inside the section (the list clips at its top edge), so
+	// that the straddling title of the first section stays fully visible.
+	gap := gtx.Dp(unit.Dp(8))
+	widget.Offset(gtx, 0, gap, func() {
+		// border around the section, rounded corners
+		widget.StrokeRect(gtx, 0, 0, float32(dims.Size.X), float32(dims.Size.Y), gtx.Dp(unit.Dp(6)), th.Border)
+		// section title embedded in the top border: a background patch
+		// cuts the border line, the LED text sits on it, straddling the edge
+		cell := gtx.Dp(widget.FontCellDp)
+		ts := widget.PixelTextSize(sec.title, cell)
+		tx, ty := 10, -ts.Y/2
+		widget.FillRect(gtx, float32(tx-2), float32(ty-1), float32(ts.X+4), float32(ts.Y+2), th.Background)
+		widget.Offset(gtx, tx, ty, func() { widget.DrawPixelText(gtx, sec.title, cell) })
+	})
+	return layout.Dimensions{Size: image.Pt(dims.Size.X, gap + dims.Size.Y)}
 }
 
 // layoutItem lays out a single item.
@@ -434,16 +610,31 @@ func (p *patchEditor) layoutItem(gtx layout.Context, th *widget.Theme, it item) 
 	switch it.kind {
 	case itemKnob:
 		return p.knobs[it.key].Layout(gtx, th)
+	case itemToggle:
+		return p.toggles[it.key].Layout(gtx, th)
+	case itemDD:
+		return p.dds[it.key].Layout(gtx, th)
 	case itemText:
 		return p.name.Layout(gtx, th)
 	case itemEnv:
 		return p.envs[it.key].Layout(gtx, th)
 	case itemWave:
+		// one line: SWITCH toggle, WAVE GRP dropdown, WAVE dropdown
 		t, _ := strconv.Atoi(strings.TrimPrefix(it.key, "patch/temp/tone/"))
 		w := p.waves[t]
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceAround}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return w.knob.Layout(gtx, th) }),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return w.dd.Layout(gtx, th) }),
+		sw := p.toggles[toneKey(t, "", "switch")]
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceEnd}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return sw.Layout(gtx, th) }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return w.grp.Layout(gtx, th)
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return w.dd.Layout(gtx, th)
+				})
+			}),
 		)
 	}
 	return layout.Dimensions{}
@@ -494,17 +685,27 @@ func paramBytes(patch *jv1080.Patch, param jv1080.Param) []byte {
 // applyParam applies a device-originated parameter update to the widget
 // bound to key, without re-sending it.
 func (p *patchEditor) applyParam(key string, value any) {
-	if k, ok := p.knobs[key]; ok {
-		k.Set(asKnobValue(value))
-		return
-	}
-	if key == nameKey {
-		if s, ok := value.(string); ok {
-			p.name.Set(s)
+	if tg, ok := p.toggles[key]; ok {
+		if n, ok := asInt(value); ok {
+			tg.Set(n != 0)
+		} else if b, ok := value.(bool); ok {
+			tg.Set(b)
 		}
 		return
 	}
-	// envelope time/level keys: "<block>/tN" or "<block>/lN"
+	if dd, ok := p.dds[key]; ok {
+		if n, ok := asInt(value); ok {
+			dd.Set(n)
+		}
+		if key == efxTypeKey {
+			if n, ok := asInt(value); ok {
+				p.applyEFXType(n)
+			}
+		}
+		return
+	}
+	// envelope time/level keys: "<block>/tN" or "<block>/lN" — update the
+	// envelope widget and the knob bound to the same parameter
 	if block := key[:strings.LastIndex(key, "/")]; block != "" {
 		if e, ok := p.envs[block]; ok {
 			name := key[strings.LastIndex(key, "/")+1:]
@@ -517,11 +718,24 @@ func (p *patchEditor) applyParam(key string, value any) {
 					} else {
 						lv = n
 					}
+					if k, ok := p.knobs[key]; ok {
+						k.Set(n) // mirror into the knob as well
+					}
 				}
 				e.SetPoint(i, tv, lv)
 			}
 			return
 		}
+	}
+	if k, ok := p.knobs[key]; ok {
+		k.Set(asKnobValue(value))
+		return
+	}
+	if key == nameKey {
+		if s, ok := value.(string); ok {
+			p.name.Set(s)
+		}
+		return
 	}
 	// wave group / group id / number of a tone
 	if t, ok := toneNumberOf(key); ok {
@@ -544,7 +758,7 @@ func (p *patchEditor) applyParam(key string, value any) {
 		}
 		if key == base+"/group" || key == base+"/groupid" {
 			if idx := jv1080.WaveSourceIndex(w.group, w.groupID); idx >= 0 {
-				w.knob.Set(idx)
+				w.grp.Set(idx)
 				w.dd.SetOptions(jv1080.WaveOptions(w.group, w.groupID))
 			}
 		}

@@ -117,10 +117,9 @@ func (t *TextField) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	child.Constraints = layout.Exact(image.Pt(w-2*pad, h-2*pad))
 	Offset(gtx, pad, pad, func() { es.Layout(child) })
 
-	// mandatory title below the field
+	// mandatory title below the field, left-aligned
 	cell := gtx.Dp(FontCellDp)
-	ts := PixelTextSize(t.Title, cell)
-	Offset(gtx, (w-ts.X)/2, h+1, func() { DrawPixelText(gtx, t.Title, cell) })
+	Offset(gtx, 4, h+1, func() { DrawPixelText(gtx, t.Title, cell) })
 
 	return layout.Dimensions{Size: image.Pt(w, total)}
 }

@@ -21,6 +21,11 @@ type Tabs struct {
 
 	tags []tabTag
 
+	// drawnSelected records which tabs were drawn as selected during the
+	// last Layout call. It exists for tests: a click updates Selected
+	// mid-frame and every tab must be drawn with that final value.
+	drawnSelected []int
+
 	// OnSelect is called with the index of the newly selected tab.
 	OnSelect func(index int)
 }
@@ -70,11 +75,18 @@ func (t *Tabs) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 		return layout.Dimensions{Size: image.Pt(w, h)}
 	}
 	tw := w / n
+	// Declare all tab tags first, then drain all events, and only then
+	// draw: a click updates Selected mid-frame, and every tab must be
+	// drawn with the final selection. Drawing each tab right after its
+	// own events would leave tabs left of the clicked one rendered with
+	// the previous selection in the same frame.
 	for i := range t.Labels {
 		x := i * tw
 		cs := clip.Rect{Min: image.Pt(x, 0), Max: image.Pt(x+tw, h)}.Push(gtx.Ops)
 		event.Op(gtx.Ops, &t.tags[i])
 		cs.Pop()
+	}
+	for i := range t.Labels {
 		for {
 			ev, ok := gtx.Event(pointer.Filter{Target: &t.tags[i], Kinds: pointer.Press})
 			if !ok {
@@ -84,8 +96,13 @@ func (t *Tabs) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 				t.selectTab(i)
 			}
 		}
+	}
+	t.drawnSelected = t.drawnSelected[:0]
+	for i := range t.Labels {
+		x := i * tw
 		// tab background: selected tab raised with a lit underline
 		if i == t.Selected {
+			t.drawnSelected = append(t.drawnSelected, i)
 			fillRect(gtx, float32(x), 0, float32(tw), float32(h), th.PanelTop)
 			fillRect(gtx, float32(x), float32(h-2), float32(tw), 2, th.Lit)
 		} else {

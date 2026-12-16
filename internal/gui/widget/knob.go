@@ -159,8 +159,9 @@ func (k *Knob) formatValue() string {
 }
 
 // knobDp is the nominal knob diameter in dp; kept compact so that many
-// knobs can be stacked next to each other.
-const knobDp = 96
+// knobs can be stacked next to each other. 72 dp = 25% smaller than the
+// original 96 dp; the LED font size (FontCellDp) is independent of this.
+const knobDp = 72
 
 // KnobDp is the nominal width and height of a Knob (and SwitchKnob) in
 // dp, including no title; the title adds another titleDp.
@@ -319,10 +320,11 @@ func (k *Knob) draw(gtx layout.Context, th *Theme, size float64) {
 		})
 	}
 
-	// mandatory title below the scale
-	ts := PixelTextSize(k.Title, cell)
+	// mandatory title below the scale, shrunk to fit the knob width
+	tcell := fitCell(gtx, k.Title, int(size)-2)
+	ts := PixelTextSize(k.Title, tcell)
 	Offset(gtx, int(cx)-ts.X/2, int(size)+1, func() {
-		DrawPixelText(gtx, k.Title, cell)
+		DrawPixelText(gtx, k.Title, tcell)
 	})
 }
 

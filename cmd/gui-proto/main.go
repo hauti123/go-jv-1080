@@ -59,7 +59,7 @@ const (
 	maxVal   float32 = 10
 	minAngle         = -135.0
 	maxAngle         = 135.0
-	knobSize         = 140 // dp
+	knobSize         = 105 // dp (25% smaller than the original 140)
 	dblClick         = 400 * time.Millisecond
 )
 

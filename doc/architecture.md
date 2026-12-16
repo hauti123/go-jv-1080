@@ -31,6 +31,8 @@ device parameter through a path-like key string (e.g.
 │  • SwitchKnob (detented 6-    │
 │    position switch, e.g. wave │
 │    group INT-A/INT-B/EXP-A..D)│
+│  • Toggle (on/off slide      │
+│    switch, e.g. tone on/off)  │
 │  • Dropdown (scrollable list) │
 │  • Tabs (tab bar)             │
 │  • TextField (single-line     │
@@ -148,7 +150,7 @@ syntax (`set patch tvf tone 2 cutoff 100`) onto keys.
 | `internal/midi/sysex`, `internal/midi/controlchange` | SysEx-level and control-change helpers on top of `message`. |
 | `internal/jv1080` | JV-1080 parameter address map, `Patch`/`Performance` models and the high-level `Client` (dumps, single reads, single-parameter writes, store). |
 | `internal/gui` | App layer: window, event loop, status line, patch edit screen (`app.go`, `patch.go`); wires widgets to `jv1080.Client`. |
-| `internal/gui/widget` | GUI widgets: `Knob`, `SwitchKnob`, `Dropdown`, `Tabs`, `TextField` (all with `Key` binding), `Envelope` editor, 5x7 LED font, MK-II theme. No device imports. |
+| `internal/gui/widget` | GUI widgets: `Knob`, `SwitchKnob`, `Toggle`, `Dropdown`, `Tabs`, `TextField` (all with `Key` binding), `Envelope` editor, 5x7 LED font, MK-II theme. No device imports. |
 | `internal/util` | Shared helpers: generic `Clamp[T]`, env-flag parsing (`EnvFlag`). |
 | `cmd/jv1080-gui` | Thin command: flags, MIDI device, raw MIDI logging; starts the app (`internal/gui`). |
 | `cmd/jv1080-cli` | Command line utility for raw MIDI inspection and patch manipulation. |

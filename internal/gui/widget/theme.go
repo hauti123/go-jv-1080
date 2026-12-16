@@ -24,6 +24,7 @@ type Theme struct {
 	PanelTop   color.NRGBA // panel gradient top (dark metal)
 	PanelBot   color.NRGBA // panel gradient bottom
 	PanelEdge  color.NRGBA // panel border
+	Border     color.NRGBA // section border (visible on the background)
 	Title      color.NRGBA // panel title
 	Sub        color.NRGBA // panel subtitle
 	Label      color.NRGBA // knob title below the scale
@@ -44,6 +45,7 @@ func DefaultTheme() Theme {
 		PanelTop:   rgb(0x26231F),
 		PanelBot:   rgb(0x1B1916),
 		PanelEdge:  rgb(0x0E0D0B),
+		Border:     rgb(0x565043),
 		Title:      rgb(0xD8CDB2),
 		Sub:        rgb(0x8D8474),
 		Label:      rgb(0xB3A893),

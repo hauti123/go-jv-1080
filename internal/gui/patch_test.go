@@ -31,6 +31,12 @@ func covered(p *patchEditor, key string) bool {
 	if _, ok := p.knobs[key]; ok {
 		return true
 	}
+	if _, ok := p.toggles[key]; ok {
+		return true
+	}
+	if _, ok := p.dds[key]; ok {
+		return true
+	}
 	if key == nameKey {
 		return true
 	}
@@ -77,11 +83,11 @@ func TestPatchEditorCoversAllParams(t *testing.T) {
 			t.Errorf("tone %d tab first section = %q, want WAVE", tone, p.content[tone][0].title)
 		}
 	}
-	// 4 wave switch knobs with 6 positions each
+	// 4 wave group dropdowns with 6 sources each
 	for tone := 1; tone <= 4; tone++ {
 		w := p.waves[tone]
-		if w == nil || w.knob.Positions() != 6 || len(w.dd.Options) != 255 {
-			t.Errorf("tone %d wave selection: knob positions = %d, dropdown options = %d", tone, w.knob.Positions(), len(w.dd.Options))
+		if w == nil || w.grp == nil || len(w.grp.Options) != 6 || len(w.dd.Options) != 255 {
+			t.Errorf("tone %d wave selection: grp options = %d, wave options = %d", tone, len(w.grp.Options), len(w.dd.Options))
 		}
 	}
 }
@@ -138,7 +144,7 @@ func TestPatchEditorApplyParam(t *testing.T) {
 	// wave group + group id drive the 6-position switch: EXP-C = (2,3) = index 4
 	p.applyParam("patch/temp/tone/3/group", 2)
 	p.applyParam("patch/temp/tone/3/groupid", 3)
-	if got := p.waves[3].knob.Value(); got != 4 {
+	if got := p.waves[3].grp.Value(); got != 4 {
 		t.Errorf("wave switch = %d, want 4 (EXP-C)", got)
 	}
 	if n := len(p.waves[3].dd.Options); n != 255 {
@@ -148,7 +154,7 @@ func TestPatchEditorApplyParam(t *testing.T) {
 
 func TestPatchEditorWaveSwitchSends(t *testing.T) {
 	p, out := newTestEditor()
-	p.waves[1].knob.OnChange(3) // EXP-B = group 2, id 2
+	p.waves[1].grp.OnChange(3) // EXP-B = group 2, id 2
 	want := []sent{
 		{"patch/temp/tone/1/group", 2},
 		{"patch/temp/tone/1/groupid", 2},
@@ -165,9 +171,217 @@ func TestPatchEditorWaveSwitchSends(t *testing.T) {
 		t.Errorf("cached group/id = %d/%d, want 2/2", p.waves[1].group, p.waves[1].groupID)
 	}
 	// INT-B options after switching to index 1
-	p.waves[2].knob.OnChange(1)
+	p.waves[2].grp.OnChange(1)
 	if n := len(p.waves[2].dd.Options); n != 193 {
 		t.Errorf("INT-B options = %d, want 193", n)
+	}
+}
+
+func TestPatchEditorToneSwitchToggle(t *testing.T) {
+	p, out := newTestEditor()
+	// the tone on/off is a toggle, not a knob, on every tone tab
+	for tone := 1; tone <= 4; tone++ {
+		key := "patch/temp/tone/" + string(rune('0'+tone)) + "/switch"
+		if _, ok := p.knobs[key]; ok {
+			t.Errorf("tone %d: %q should not be a knob", tone, key)
+		}
+		tg, ok := p.toggles[key]
+		if !ok {
+			t.Fatalf("tone %d: no toggle for %q", tone, key)
+		}
+		if tg.On() {
+			t.Errorf("tone %d: toggle initially on, want off", tone)
+		}
+		if tg.Key != key {
+			t.Errorf("tone %d: toggle key = %q, want %q", tone, tg.Key, key)
+		}
+		// the WAVE section of the tone tab is the one-line wave row
+		// (SWITCH toggle + WAVE GRP + WAVE dropdowns) as its first item
+		first := p.content[tone][0].items[0]
+		if first.kind != itemWave {
+			t.Errorf("tone %d: WAVE section first item kind = %d, want itemWave", tone, first.kind)
+		}
+	}
+	// user toggles tone 2 on: a single bool send for its key
+	key := "patch/temp/tone/2/switch"
+	p.toggles[key].OnChange(true)
+	if len(*out) != 1 || (*out)[0].key != key || (*out)[0].value != true {
+		t.Errorf("send = %v, want [%s true]", *out, key)
+	}
+	// device-originated updates drive the toggle (0/1 wire values)
+	p.applyParam(key, 1)
+	if !p.toggles[key].On() {
+		t.Error("applyParam(..., 1): toggle off, want on")
+	}
+	p.applyParam(key, 0)
+	if p.toggles[key].On() {
+		t.Error("applyParam(..., 0): toggle on, want off")
+	}
+}
+
+func TestPatchEditorAllSwitchParamsAreToggles(t *testing.T) {
+	p, out := newTestEditor()
+	nSwitch := 0
+	for _, param := range jv1080.ListParams() {
+		if param.Kind != jv1080.KindRaw || param.Min != 0 || param.Max != 1 {
+			continue
+		}
+		nSwitch++
+		if _, ok := p.knobs[param.Key]; ok {
+			t.Errorf("0/1 param %q is a knob, want a toggle", param.Key)
+		}
+		tg, ok := p.toggles[param.Key]
+		if !ok {
+			t.Errorf("0/1 param %q has no toggle", param.Key)
+			continue
+		}
+		if tg.Key != param.Key || tg.Title == "" {
+			t.Errorf("toggle %q: key=%q title=%q", param.Key, tg.Key, tg.Title)
+		}
+	}
+	// the known 0/1 params: 8 common + 6 per tone (incl. switch)
+	if want := 8 + 4*6; nSwitch != want {
+		t.Errorf("0/1 param count = %d, want %d", nSwitch, want)
+	}
+	// a toggle sends a bool and applyParam drives it
+	key := "patch/temp/common/legato"
+	p.toggles[key].OnChange(true)
+	if len(*out) != 1 || (*out)[0].key != key || (*out)[0].value != true {
+		t.Errorf("send = %v, want [%s true]", *out, key)
+	}
+	p.applyParam(key, 1)
+	if !p.toggles[key].On() {
+		t.Error("applyParam(legato, 1): toggle off, want on")
+	}
+	// sections reference toggles with the right item kind
+	for _, secs := range p.content {
+		for _, sec := range secs {
+			for _, it := range sec.items {
+				if it.kind == itemToggle {
+					if _, ok := p.toggles[it.key]; !ok {
+						t.Errorf("section %q references itemToggle %q with no toggle", sec.title, it.key)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestPatchEditorEFXTypeDropdown(t *testing.T) {
+	p, out := newTestEditor()
+	// efxtype is a dropdown, not a knob; the EFX section starts with it
+	if _, ok := p.knobs[efxTypeKey]; ok {
+		t.Errorf("%q should not be a knob", efxTypeKey)
+	}
+	dd, ok := p.dds[efxTypeKey]
+	if !ok {
+		t.Fatalf("no dropdown for %q", efxTypeKey)
+	}
+	if len(dd.Options) != jv1080.EFXTypeCount {
+		t.Errorf("efxtype dropdown options = %d, want %d", len(dd.Options), jv1080.EFXTypeCount)
+	}
+	// labels use the device display numbering 01-40, the value sent is 0-based
+	if dd.Options[0] != "01 STEREO-EQ" || dd.Options[1] != "02 OVERDRIVE" || dd.Options[39] != "40 CHORUS/FLANGER" {
+		t.Errorf("options = %q, %q, %q", dd.Options[0], dd.Options[1], dd.Options[39])
+	}
+	if p.content[0][3].title != "EFX" || p.content[0][3].items[0].kind != itemDD {
+		t.Errorf("EFX section first item = %+v, want itemDD", p.content[0][3].items[0])
+	}
+	// initial labels come from EFX type 0 (STEREO-EQ)
+	if got := p.knobs["patch/temp/common/efxprm1"].Title; got != "LOW FREQ" {
+		t.Errorf("efxprm1 title initially = %q, want LOW FREQ", got)
+	}
+	// user selects type 2 (DISTORTION): one send + relabel to DRIVE/LEVEL/...
+	dd.OnChange(2)
+	if len(*out) != 1 || (*out)[0].key != efxTypeKey || (*out)[0].value != 2 {
+		t.Errorf("send = %v, want [%s 2]", *out, efxTypeKey)
+	}
+	if got := p.knobs["patch/temp/common/efxprm1"].Title; got != "DRIVE" {
+		t.Errorf("efxprm1 title after type 2 = %q, want DRIVE", got)
+	}
+	if got := p.knobs["patch/temp/common/efxprm7"].Title; got != "PRM7" {
+		t.Errorf("efxprm7 title after type 2 = %q, want PRM7 (unused)", got)
+	}
+	// device-originated efxtype update drives dropdown + labels
+	p.applyParam(efxTypeKey, 24) // GATE-REVERB
+	if dd.Value() != 24 {
+		t.Errorf("dropdown value after applyParam = %d, want 24", dd.Value())
+	}
+	if got := p.knobs["patch/temp/common/efxprm1"].Title; got != "TYPE" {
+		t.Errorf("efxprm1 title after GATE-REVERB = %q, want TYPE", got)
+	}
+	// efxprm params remain knobs and take device values
+	p.applyParam("patch/temp/common/efxprm3", 99)
+	if got := p.knobs["patch/temp/common/efxprm3"].Value(); got != 99 {
+		t.Errorf("efxprm3 knob = %d, want 99", got)
+	}
+}
+
+// isEnvPointKey reports whether key is a tN/lN envelope point of base.
+func isEnvPointKey(key, base string) bool {
+	if !strings.HasPrefix(key, base+"/") {
+		return false
+	}
+	name := key[len(base)+1:]
+	return len(name) == 2 && (name[0] == 't' || name[0] == 'l') && name[1] >= '1' && name[1] <= '4'
+}
+
+func TestPatchEditorEnvelopeKnobSync(t *testing.T) {
+	p, out := newTestEditor()
+	base := "patch/temp/tone/1/pitch"
+	env := p.envs[base]
+	if env == nil {
+		t.Fatal("no pitch envelope for tone 1")
+	}
+	// 8 knobs exist for the same parameters, in the rows under the envelope
+	sec := p.content[1]
+	var foundEnv bool
+	var knobItems int
+	for _, s := range sec {
+		for _, it := range s.items {
+			if it.kind == itemEnv && it.key == base {
+				foundEnv = true
+			}
+			if it.kind == itemKnob && isEnvPointKey(it.key, base) {
+				knobItems++
+			}
+		}
+	}
+	if !foundEnv || knobItems != 8 {
+		t.Errorf("pitch section: env item = %v, env knob items = %d, want true/8", foundEnv, knobItems)
+	}
+	// knob -> envelope: changing the T2 knob moves envelope point 1 and sends
+	k := p.knobs[base+"/t2"]
+	if k == nil {
+		t.Fatal("no knob for t2")
+	}
+	k.OnChange(90)
+	if tv, _ := env.Point(1); tv != 90 {
+		t.Errorf("env t2 after knob change = %d, want 90", tv)
+	}
+	if len(*out) != 1 || (*out)[0].key != base+"/t2" || (*out)[0].value != 90 {
+		t.Errorf("send = %v, want [%s 90]", *out, base+"/t2")
+	}
+	// knob -> envelope for a level (bipolar for pitch env)
+	kl := p.knobs[base+"/l3"]
+	kl.OnChange(-30)
+	if _, lv := env.Point(2); lv != -30 {
+		t.Errorf("env l3 after knob change = %d, want -30", lv)
+	}
+	// envelope -> knobs: dragging a point updates the knobs and sends both axes
+	env.OnChange(base+"/t4", 100, base+"/l4", 40)
+	if p.knobs[base+"/t4"].Value() != 100 || p.knobs[base+"/l4"].Value() != 40 {
+		t.Errorf("knobs after env change = t4 %d, l4 %d, want 100/40", p.knobs[base+"/t4"].Value(), p.knobs[base+"/l4"].Value())
+	}
+	// device update -> both widgets
+	p.applyParam(base+"/t1", 55)
+	if tv, _ := env.Point(0); tv != 55 || p.knobs[base+"/t1"].Value() != 55 {
+		t.Errorf("after applyParam: env t1 = %d, knob t1 = %d, want 55/55", tv, p.knobs[base+"/t1"].Value())
+	}
+	// tvf env levels are 0..127 (raw), not bipolar
+	kt := p.knobs["patch/temp/tone/1/tvf/l1"]
+	if kt == nil || kt.Min != 0 || kt.Max != 127 {
+		t.Errorf("tvf l1 knob range = %v..%v, want 0..127", kt.Min, kt.Max)
 	}
 }
 
@@ -176,6 +390,41 @@ func TestPatchEditorWaveDropdownSendsNumber(t *testing.T) {
 	p.waves[4].dd.OnChange(99) // index 99 = wave number 100
 	if len(*out) != 1 || (*out)[0].key != "patch/temp/tone/4/number" || (*out)[0].value != 100 {
 		t.Errorf("send = %v, want [patch/temp/tone/4/number 100]", *out)
+	}
+}
+
+func TestPatchEditorSectionGridWraps(t *testing.T) {
+	p, _ := newTestEditor()
+	th := widget.DefaultTheme()
+	// a section with 10 knob items
+	var items []item
+	for key := range p.knobs {
+		if len(items) >= 10 {
+			break
+		}
+		items = append(items, item{kind: itemKnob, key: key})
+	}
+	sec := section{title: "GRID", items: items}
+	heightAt := func(w int) int {
+		gtx := layout.Context{
+			Ops:         new(op.Ops),
+			Constraints: layout.Constraints{Max: image.Pt(w, 40000)},
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		}
+		return p.layoutSection(gtx, &th, sec).Size.Y
+	}
+	cellW := 72 + 12 // KnobDp + gap at 1 px/dp
+	wide := heightAt(cellW * 10)  // all 10 fit in one row
+	narrow := heightAt(cellW * 5) // must wrap to a second line: 2 rows, not 3
+	// row height = KnobDp + title row (10 dp) at 1 px/dp; the bordered
+	// section adds 8 dp gap above the border + top inset 14 (title in the
+	// border) + bottom inset 14
+	const titleH, rowH = 8 + 14 + 14, 72 + 10
+	if want := titleH + rowH; wide != want {
+		t.Errorf("wide width height = %d, want %d (one row)", wide, want)
+	}
+	if want := titleH + 2*rowH; narrow != want {
+		t.Errorf("narrow width height = %d, want %d (exactly two rows, no lonely middle line)", narrow, want)
 	}
 }
 
