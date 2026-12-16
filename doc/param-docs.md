@@ -1538,6 +1538,13 @@ pan (stereo position).
 > Tones and shift panning cyclically.
 ---
 
+# patch/temp/tone/1/pitch
+
+The Pitch Envelope of the Tone: a four-stage (T1-T4 time, L1-L4 level) envelope
+that modulates the pitch over the duration of a note. The envelope graph shows the
+four stages; T1-T4 set the time of each stage and L1-L4 the level reached at the
+end of each stage.
+
 # patch/temp/tone/1/pitch/coarse
 
 This parameter raises/lowers the pitch of a Tone by up to four octaves (in semitone
@@ -1651,6 +1658,13 @@ much the pitch changes from the reference pitch (set with Coarse Tune or Fine Tu
 at each point. The change is higher than the reference pitch when this value is
 positive and lower than the reference pitch when negative.
 ---
+
+# patch/temp/tone/1/tvf
+
+The TVF (Time Variant Filter) Envelope of the Tone: a four-stage (T1-T4 time,
+L1-L4 level) envelope that modulates the filter cutoff over the duration of a
+note. The envelope graph shows the four stages; T1-T4 set the time of each stage
+and L1-L4 the level reached at the end of each stage.
 
 # patch/temp/tone/1/tvf/filtertype
 

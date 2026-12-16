@@ -33,11 +33,19 @@ func TestParamDocsCoverAllParams(t *testing.T) {
 		known[regexp.MustCompile(`(patch/temp/tone/)\d+/`).ReplaceAllString(p.Key, "${1}1/")] = true
 	}
 	for k := range docKeys {
-		if !known[k] && !strings.HasPrefix(k, "patch/temp/") {
-			t.Errorf("doc entry %q is not a parameter key", k)
-		}
 		if !known[k] {
-			t.Errorf("doc entry %q does not match any parameter", k)
+			// envelope block keys (e.g. patch/temp/tone/1/pitch) document
+			// a group of parameters, not a single one
+			block := false
+			for pk := range known {
+				if strings.HasPrefix(pk, k+"/") {
+					block = true
+					break
+				}
+			}
+			if !block {
+				t.Errorf("doc entry %q does not match any parameter", k)
+			}
 		}
 	}
 }

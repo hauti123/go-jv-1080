@@ -20,8 +20,12 @@ type sent struct {
 }
 
 func newTestEditor() (*patchEditor, *[]sent) {
+	return newTestEditorDocs(nil)
+}
+
+func newTestEditorDocs(docs map[string]string) (*patchEditor, *[]sent) {
 	var out []sent
-	p := newPatchEditor(func(key string, value any) { out = append(out, sent{key, value}) })
+	p := newPatchEditor(func(key string, value any) { out = append(out, sent{key, value}) }, docs)
 	return p, &out
 }
 

@@ -17,6 +17,7 @@
 //	-outnum int    MIDI output port number, used when -out is empty (default 0)
 //	-innum int     MIDI input port number, used when -in is empty (default 0)
 //	-devid string  device ID in hex (default "10" = unit 17)
+//	-doc string    parameter documentation file for hover overlays (default "doc/param-docs.md")
 //
 // Without a connected device the app still starts and shows the widgets;
 // they then just do not send anything (an error is shown in the status
@@ -47,11 +48,17 @@ var (
 	outNum   = flag.Int("outnum", 0, "MIDI output port number (used when -out is empty)")
 	inNum    = flag.Int("innum", 0, "MIDI input port number (used when -in is empty)")
 	deviceID = flag.String("devid", "10", "device ID in hex")
+	docFile  = flag.String("doc", "doc/param-docs.md", "parameter documentation file for hover overlays")
 )
 
 func main() {
 	flag.Parse()
-	a := gui.NewApp()
+	docs, err := gui.LoadParamDocs(*docFile)
+	if err != nil {
+		log.Printf("jv1080-gui: cannot load parameter docs (%v); hover overlays disabled", err)
+		docs = nil
+	}
+	a := gui.NewApp(docs)
 
 	dev, err := midi.OpenDevice(*outName, *inName, *outNum, *inNum)
 	if err != nil {

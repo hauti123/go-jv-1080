@@ -48,14 +48,16 @@ type paramUpdate struct {
 	value any
 }
 
-// NewApp returns the app with the patch edit screen installed.
-func NewApp() *App {
+// NewApp returns the app with the patch edit screen installed. docs maps
+// parameter keys to their manual description (doc/param-docs.md) and may
+// be nil; it is shown in the GUI as a doc overlay on hover / right-click.
+func NewApp(docs map[string]string) *App {
 	a := &App{
 		th:      widget.DefaultTheme(),
 		updates: make(chan paramUpdate, 16),
 		status:  "patch/temp",
 	}
-	a.screen = newPatchEditor(a.send)
+	a.screen = newPatchEditor(a.send, docs)
 	return a
 }
 
