@@ -96,6 +96,24 @@ func fillRect(gtx layout.Context, x, y, w, h float32, col color.NRGBA) {
 	}.Op())
 }
 
+// strokeRect draws a 1 px rectangle outline with rounded corners
+// (radius in px).
+func strokeRect(gtx layout.Context, x, y, w, h float32, radius int, col color.NRGBA) {
+	rr := clip.UniformRRect(image.Rect(int(x), int(y), int(x+w+0.5), int(y+h+0.5)), radius)
+	paint.FillShape(gtx.Ops, col, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+}
+
+// FillRect draws a filled rectangle; exported for the app layer.
+func FillRect(gtx layout.Context, x, y, w, h float32, col color.NRGBA) {
+	fillRect(gtx, x, y, w, h, col)
+}
+
+// StrokeRect draws a 1 px rectangle outline with rounded corners
+// (radius in px); exported for the app layer.
+func StrokeRect(gtx layout.Context, x, y, w, h float32, radius int, col color.NRGBA) {
+	strokeRect(gtx, x, y, w, h, radius, col)
+}
+
 // drawTicks draws radial tick marks from a0..a1; ticks up to the value's
 // angle use the lit color, the rest the base color. Major ticks every
 // majorEvery-th tick are longer and thicker.

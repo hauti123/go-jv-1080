@@ -2,6 +2,7 @@ package widget
 
 import (
 	"image"
+	"image/color"
 	"strings"
 
 	"gioui.org/layout"
@@ -63,6 +64,15 @@ func PixelTextSize(s string, cellPx int) image.Point {
 // DrawPixelText draws s as a green-on-black dot matrix at the current
 // origin, cellPx pixels per dot, like the gui-proto drawPixelText.
 func DrawPixelText(gtx layout.Context, s string, cellPx int) layout.Dimensions {
+	bg := rgb(ledDim)
+	bg.A = 140
+	return DrawPixelTextColor(gtx, s, cellPx, rgb(ledLit), bg)
+}
+
+// DrawPixelTextColor is DrawPixelText with custom colors: lit pixels use
+// lit, the unlit dot grid uses bg. Passing a dark lit color renders the
+// text "dark" (unlit LED segments).
+func DrawPixelTextColor(gtx layout.Context, s string, cellPx int, lit, bg color.NRGBA) layout.Dimensions {
 	s = strings.ToUpper(s)
 	for i, r := range []rune(s) {
 		glyph, ok := pixFont[string(r)]
@@ -71,10 +81,9 @@ func DrawPixelText(gtx layout.Context, s string, cellPx int) layout.Dimensions {
 		}
 		for row := 0; row < 7; row++ {
 			for col := 0; col < 5; col++ {
-				colr := rgb(ledDim)
-				colr.A = 140
+				colr := bg
 				if glyph[row][col] == '1' {
-					colr = rgb(ledLit)
+					colr = lit
 				}
 				x := (i*6 + col) * cellPx
 				y := row * cellPx
