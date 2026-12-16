@@ -23,6 +23,9 @@ type screen interface {
 	Layout(gtx layout.Context, th *widget.Theme) layout.Dimensions
 	applyParam(key string, value any)
 	initDevice(c *jv1080.Client)
+	// needsFrame reports whether the screen needs continuous frames
+	// (e.g. for hover timers); the window is event-driven otherwise.
+	needsFrame() bool
 }
 
 // App is the JV-1080 editor application: the window, the status line and
@@ -145,7 +148,9 @@ func (a *App) layout(gtx layout.Context, w *app.Window) layout.Dimensions {
 		}
 	}
 drained:
-	if dirty {
+	if dirty || a.screen.needsFrame() {
+		// keep producing frames while there is something time-based to
+		// update (e.g. a pending doc-overlay hover timer)
 		w.Invalidate()
 	}
 

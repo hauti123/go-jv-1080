@@ -540,6 +540,11 @@ func isWaveParam(block, name string) bool {
 // Layout renders the tab bar and the scrollable content of the selected
 // tab.
 func (p *patchEditor) Layout(gtx layout.Context, th *widget.Theme) layout.Dimensions {
+	// drain the doc-overlay scrim first: a click outside the overlay
+	// closes it before anything else in this frame (a right-click on
+	// another parameter then re-opens the overlay for that parameter
+	// in the same frame, i.e. one click switches the doc)
+	p.drainScrim(gtx)
 	p.checkHover(gtx)
 	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -560,6 +565,27 @@ func (p *patchEditor) Layout(gtx layout.Context, th *widget.Theme) layout.Dimens
 // hoverDocDelay is how long a parameter control must be hovered before
 // its doc overlay opens.
 const hoverDocDelay = 5 * time.Second
+
+// needsFrame reports whether the screen needs continuous frames (e.g. for
+// the 5 s hover timer): the window is event-driven, so without this the
+// timer would only advance when other events produce frames.
+func (p *patchEditor) needsFrame() bool { return len(p.hover) > 0 }
+
+// drainScrim handles presses on the doc-overlay scrim (registered while
+// the overlay was open): any press outside the panel closes the overlay
+// and resets the hover timers.
+func (p *patchEditor) drainScrim(gtx layout.Context) {
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: &p.scrimTag, Kinds: pointer.Press})
+		if !ok {
+			return
+		}
+		if e, ok := ev.(pointer.Event); ok && e.Kind == pointer.Press {
+			p.docKey = ""
+			clear(p.hover)
+		}
+	}
+}
 
 // checkHover opens the doc overlay for any parameter that has been
 // hovered for at least hoverDocDelay.
@@ -595,26 +621,16 @@ func (p *patchEditor) layoutDocOverlay(gtx layout.Context, th *widget.Theme) {
 	}
 
 	// scrim: full-area hit area, deferred below the panel but above all
-	// other widgets; any press on it closes the overlay
+	// other widgets; any press on it closes the overlay (drained at the
+	// top of Layout). Pass-through so the widgets below stay usable
+	// and a right-click on another parameter reaches its hover area.
 	m := op.Record(gtx.Ops)
+	pass := pointer.PassOp{}.Push(gtx.Ops)
 	cs := clip.Rect{Min: image.Pt(-1<<20, -1<<20), Max: image.Pt(1<<20, 1<<20)}.Push(gtx.Ops)
 	event.Op(gtx.Ops, &p.scrimTag)
 	cs.Pop()
+	pass.Pop()
 	op.Defer(gtx.Ops, m.Stop())
-	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: &p.scrimTag, Kinds: pointer.Press})
-		if !ok {
-			break
-		}
-		if e, ok := ev.(pointer.Event); ok && e.Kind == pointer.Press {
-			p.docKey = ""
-		}
-	}
-	if p.docKey == "" {
-		// closed by a click on the scrim in this very frame: don't
-		// draw the panel anymore (use the captured key for this frame)
-		return
-	}
 
 	// panel, deferred on top of the scrim; its own hit area swallows
 	// clicks so they don't reach the scrim
@@ -794,9 +810,13 @@ func (p *patchEditor) layoutItem(gtx layout.Context, th *widget.Theme, it item) 
 		tag = &hoverTag{key: it.key}
 		p.hoverTags[it.key] = tag
 	}
+	// pass-through: the hover area sits on top of the widget's own hit
+	// area and must not block events to it
+	pass := pointer.PassOp{}.Push(gtx.Ops)
 	area := clip.Rect{Max: dims.Size}.Push(gtx.Ops)
 	event.Op(gtx.Ops, tag)
 	area.Pop()
+	pass.Pop()
 	for {
 		ev, ok := gtx.Event(pointer.Filter{
 			Target: tag,

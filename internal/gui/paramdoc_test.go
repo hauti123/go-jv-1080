@@ -3,6 +3,7 @@ package gui
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -250,5 +251,109 @@ func TestRealParamDocsCoverEditor(t *testing.T) {
 	}
 	if missing > 0 {
 		t.Errorf("%d widget keys have no doc entry", missing)
+	}
+}
+
+// scanPos moves the pointer over a grid of the current tab and returns
+// the positions where the hover keys matched: namePos for nameKey and
+// togglePos/toggleKey for the first visible common-tab toggle.
+func scanPos(p *patchEditor, r *input.Router, frame func()) (namePos image.Point, togglePos image.Point, toggleKey string) {
+	namePos, togglePos = image.Pt(-1, -1), image.Pt(-1, -1)
+	for y := 35; y < 620 && (namePos.X < 0 || togglePos.X < 0); y += 20 {
+		for x := 5; x < 780 && (namePos.X < 0 || togglePos.X < 0); x += 20 {
+			r.Queue(pointer.Event{Kind: pointer.Move, Position: f32.Pt(float32(x), float32(y)), PointerID: 1, Time: 0})
+			frame()
+			for k := range p.hover {
+				switch {
+				case k == nameKey && namePos.X < 0:
+					namePos = image.Pt(x, y)
+				case togglePos.X < 0 && strings.HasPrefix(k, "patch/temp/common/") && p.toggles[k] != nil:
+					togglePos, toggleKey = image.Pt(x, y), k
+				}
+			}
+		}
+	}
+	return namePos, togglePos, toggleKey
+}
+
+// TestDocOverlayRightClickSwitchAndPassthrough verifies with full editor
+// frames that: a right-click opens the overlay in one click, a right-click
+// on another parameter while the overlay is open switches to it in one
+// click, an outside click closes it in the same frame, hover timers
+// request continuous frames, and the hover area does not block the
+// widget below it (pass-through).
+func TestDocOverlayRightClickSwitchAndPassthrough(t *testing.T) {
+	docs := map[string]string{
+		nameKey:    "Patch name, up to 12 characters.",
+		docTestKey: "Cutoff frequency of the TVF low-pass filter.",
+	}
+	p, _ := newTestEditorDocs(docs)
+	r := new(input.Router)
+	th := widget.DefaultTheme()
+	t0 := time.Now()
+	frame := func() {
+		ops := new(op.Ops)
+		gtx := layout.Context{
+			Source:      r.Source(),
+			Ops:         ops,
+			Constraints: layout.Exact(image.Pt(780, 620)),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Now:         t0,
+		}
+		p.Layout(gtx, &th)
+		r.Frame(ops)
+		t0 = t0.Add(16 * time.Millisecond)
+	}
+	for i := 0; i < 5; i++ {
+		frame()
+	}
+	namePos, togglePos, toggleKey := scanPos(p, r, frame)
+	if namePos.X < 0 || togglePos.X < 0 {
+		t.Fatalf("positions not found: name=%v toggle=%v", namePos, togglePos)
+	}
+	p.docs[toggleKey] = "A switch."
+	rightClick := func(pos image.Point) {
+		r.Queue(pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonSecondary, Position: f32.Pt(float32(pos.X), float32(pos.Y)), PointerID: 1, Time: 0})
+		r.Queue(pointer.Event{Kind: pointer.Release, Position: f32.Pt(float32(pos.X), float32(pos.Y)), PointerID: 1, Time: time.Millisecond})
+	}
+
+	// 1) right-click opens in one click
+	rightClick(namePos)
+	for i := 0; i < 3; i++ {
+		frame()
+	}
+	if p.docKey != nameKey {
+		t.Fatalf("after 1st right-click: docKey=%q, want %q", p.docKey, nameKey)
+	}
+	// 2) right-click on another param while open switches in one click
+	rightClick(togglePos)
+	for i := 0; i < 3; i++ {
+		frame()
+	}
+	if p.docKey != toggleKey {
+		t.Fatalf("after right-click while open: docKey=%q, want switched to %q", p.docKey, toggleKey)
+	}
+	// 3) outside click closes in the same frame
+	r.Queue(pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: f32.Pt(770, 610), PointerID: 1, Time: 0})
+	r.Queue(pointer.Event{Kind: pointer.Release, Position: f32.Pt(770, 610), PointerID: 1, Time: time.Millisecond})
+	frame()
+	if p.docKey != "" {
+		t.Fatalf("after outside click: docKey=%q, want closed", p.docKey)
+	}
+	// 4) hover timers request continuous frames (the window is
+	// event-driven; without frames the 5 s timer would never fire)
+	r.Queue(pointer.Event{Kind: pointer.Move, Position: f32.Pt(float32(togglePos.X), float32(togglePos.Y)), PointerID: 1, Time: 0})
+	frame()
+	if !p.needsFrame() {
+		t.Error("needsFrame() = false while hovering, want true")
+	}
+	// 5) the hover area must not block the widget below it
+	before := p.toggles[toggleKey].On()
+	r.Queue(pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: f32.Pt(float32(togglePos.X), float32(togglePos.Y)), PointerID: 1, Time: 0})
+	frame()
+	r.Queue(pointer.Event{Kind: pointer.Release, Position: f32.Pt(float32(togglePos.X), float32(togglePos.Y)), PointerID: 1, Time: time.Millisecond})
+	frame()
+	if p.toggles[toggleKey].On() == before {
+		t.Error("toggle did not flip on primary press (hover area blocked the widget)")
 	}
 }
