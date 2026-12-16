@@ -3,11 +3,20 @@ package gui
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"strconv"
 	"strings"
+	"time"
 
+	"gioui.org/font/gofont"
+	"gioui.org/io/event"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/text"
 	"gioui.org/unit"
+	"gioui.org/widget/material"
 
 	"go-jv-1080/internal/gui/widget"
 	"go-jv-1080/internal/jv1080"
@@ -28,7 +37,7 @@ type patchEditor struct {
 	list layout.List
 
 	knobs   map[string]*widget.Knob
-	toggles map[string]*widget.Toggle // key -> on/off switch, e.g. "patch/temp/tone/1/switch"
+	toggles map[string]*widget.Toggle   // key -> on/off switch, e.g. "patch/temp/tone/1/switch"
 	dds     map[string]*widget.Dropdown // key -> dropdown, e.g. "patch/temp/common/efxtype"
 	envs    map[string]*widget.Envelope // block key -> envelope, e.g. "patch/temp/tone/1/pitch"
 	waves   map[int]*waveSel            // tone 1-4 -> wave group + wave number dropdowns
@@ -37,7 +46,23 @@ type patchEditor struct {
 	changed bool // the user changed the current patch since it was loaded
 
 	content [5][]section // section list per tab: 0 = common, 1-4 = tone 1-4
+
+	// parameter documentation (doc/param-docs.md), shown as an overlay on
+	// hover (5 s) or right-click on a parameter control; any click
+	// outside the overlay closes it
+	docs      map[string]string
+	hoverTags map[string]*hoverTag // item key -> event tag of its hover area
+	hover     map[string]time.Time // item key -> pointer enter time
+	docKey    string               // key of the parameter whose doc overlay is open ("" = closed)
+	scrimTag  docTag               // full-area hit area behind the overlay
+	panelTag  docTag               // hit area of the overlay panel itself
 }
+
+// hoverTag is the event tag of one item's hover/right-click area.
+type hoverTag struct{ key string }
+
+// docTag is a plain event tag for the doc overlay scrim / panel.
+type docTag struct{}
 
 // waveSel holds the wave group dropdown and the wave number dropdown
 // of one tone, plus the last known group/groupid for applyParam.
@@ -80,15 +105,20 @@ const nameKey = "patch/temp/common/name"
 const efxTypeKey = "patch/temp/common/efxtype"
 
 // newPatchEditor returns the patch edit screen with all widgets created
-// and wired to the send callback.
-func newPatchEditor(send func(key string, value any)) *patchEditor {
+// and wired to the send callback. docs maps parameter keys to their manual
+// description (doc/param-docs.md) and may be nil.
+func newPatchEditor(send func(key string, value any), docs map[string]string) *patchEditor {
 	p := &patchEditor{
-		knobs:   make(map[string]*widget.Knob),
-		toggles: make(map[string]*widget.Toggle),
-		dds:     make(map[string]*widget.Dropdown),
-		envs:    make(map[string]*widget.Envelope),
-		waves:   make(map[int]*waveSel),
-		list:    layout.List{Axis: layout.Vertical},
+		send:      send,
+		knobs:     make(map[string]*widget.Knob),
+		toggles:   make(map[string]*widget.Toggle),
+		dds:       make(map[string]*widget.Dropdown),
+		envs:      make(map[string]*widget.Envelope),
+		waves:     make(map[int]*waveSel),
+		list:      layout.List{Axis: layout.Vertical},
+		docs:      docs,
+		hoverTags: make(map[string]*hoverTag),
+		hover:     make(map[string]time.Time),
 	}
 	// every widget edit goes through p.send and marks the current patch
 	// as changed (dirty); device-originated updates via applyParam and
@@ -518,7 +548,13 @@ func isWaveParam(block, name string) bool {
 // Layout renders the tab bar and the scrollable content of the selected
 // tab.
 func (p *patchEditor) Layout(gtx layout.Context, th *widget.Theme) layout.Dimensions {
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+	// drain the doc-overlay scrim first: a click outside the overlay
+	// closes it before anything else in this frame (a right-click on
+	// another parameter then re-opens the overlay for that parameter
+	// in the same frame, i.e. one click switches the doc)
+	p.drainScrim(gtx)
+	p.checkHover(gtx)
+	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return p.tabs.Layout(gtx, th)
 		}),
@@ -528,6 +564,166 @@ func (p *patchEditor) Layout(gtx layout.Context, th *widget.Theme) layout.Dimens
 			})
 		}),
 	)
+	if p.docKey != "" {
+		p.layoutDocOverlay(gtx, th)
+	}
+	return dims
+}
+
+// hoverDocDelay is how long a parameter control must be hovered before
+// its doc overlay opens.
+const hoverDocDelay = 5 * time.Second
+
+// needsFrame reports whether the screen needs continuous frames (e.g. for
+// the 5 s hover timer): the window is event-driven, so without this the
+// timer would only advance when other events produce frames.
+func (p *patchEditor) needsFrame() bool { return len(p.hover) > 0 }
+
+// drainScrim handles presses on the doc-overlay scrim (registered while
+// the overlay was open): any press outside the panel closes the overlay
+// and resets the hover timers.
+func (p *patchEditor) drainScrim(gtx layout.Context) {
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: &p.scrimTag, Kinds: pointer.Press})
+		if !ok {
+			return
+		}
+		if e, ok := ev.(pointer.Event); ok && e.Kind == pointer.Press {
+			p.docKey = ""
+			clear(p.hover)
+		}
+	}
+}
+
+// checkHover opens the doc overlay for any parameter that has been
+// hovered for at least hoverDocDelay.
+func (p *patchEditor) checkHover(gtx layout.Context) {
+	for key, since := range p.hover {
+		if gtx.Now.Sub(since) >= hoverDocDelay {
+			delete(p.hover, key)
+			if _, ok := LookupParamDoc(p.docs, key); ok {
+				p.docKey = key
+			}
+		}
+	}
+}
+
+// docMth is the text theme for the doc overlay panel (readable prose,
+// unlike the LED font used by the controls).
+var docMth = func() *material.Theme {
+	m := material.NewTheme()
+	m.Shaper = text.NewShaper(text.WithCollection(gofont.Collection()))
+	return m
+}()
+
+// layoutDocOverlay draws the doc overlay for p.docKey, deferred on top of
+// everything else: a full-area scrim that closes the overlay on any
+// click outside the panel, and a centered panel with the parameter name
+// and its description.
+func (p *patchEditor) layoutDocOverlay(gtx layout.Context, th *widget.Theme) {
+	key := p.docKey
+	doc, ok := LookupParamDoc(p.docs, key)
+	if !ok {
+		p.docKey = ""
+		return
+	}
+
+	// scrim: full-area hit area, deferred below the panel but above all
+	// other widgets; any press on it closes the overlay (drained at the
+	// top of Layout). Pass-through so the widgets below stay usable
+	// and a right-click on another parameter reaches its hover area.
+	m := op.Record(gtx.Ops)
+	pass := pointer.PassOp{}.Push(gtx.Ops)
+	cs := clip.Rect{Min: image.Pt(-1<<20, -1<<20), Max: image.Pt(1<<20, 1<<20)}.Push(gtx.Ops)
+	event.Op(gtx.Ops, &p.scrimTag)
+	cs.Pop()
+	pass.Pop()
+	op.Defer(gtx.Ops, m.Stop())
+
+	// panel, deferred on top of the scrim; its own hit area swallows
+	// clicks so they don't reach the scrim
+	m = op.Record(gtx.Ops)
+	maxW := gtx.Constraints.Max.X * 3 / 4
+	maxH := gtx.Constraints.Max.Y * 3 / 4
+	if maxW <= 0 {
+		maxW = gtx.Dp(480)
+	}
+	if maxH <= 0 {
+		maxH = gtx.Dp(320)
+	}
+	panelW := maxW
+	pad := gtx.Dp(12)
+	radius := gtx.Dp(6)
+	cell := gtx.Dp(widget.FontCellDp)
+	titleH := 7*cell + gtx.Dp(6) // LED title line + gap
+
+	// measure the body text at decreasing font sizes until the panel
+	// fits the height budget
+	size := unit.Sp(13)
+	var content layout.Dimensions
+	for {
+		mgtx := layout.Context{
+			Ops:         new(op.Ops),
+			Metric:      gtx.Metric,
+			Now:         gtx.Now,
+			Constraints: layout.Constraints{Max: image.Pt(panelW-2*pad, maxH)},
+		}
+		d := layout.Flex{Axis: layout.Vertical}.Layout(mgtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: image.Pt(0, titleH)}
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min = image.Point{}
+				lbl := material.Label(docMth, size, doc)
+				lbl.Color = th.Label
+				lbl.MaxLines = 200
+				return lbl.Layout(gtx)
+			}),
+		)
+		content = d
+		if d.Size.Y+2*pad <= maxH || size <= unit.Sp(9) {
+			break
+		}
+		size--
+	}
+	panelH := min(content.Size.Y+2*pad, maxH)
+
+	// center the panel in the window
+	off := op.Offset(image.Pt((gtx.Constraints.Max.X-panelW)/2, (gtx.Constraints.Max.Y-panelH)/2)).Push(gtx.Ops)
+	area := clip.Rect{Max: image.Pt(panelW, panelH)}.Push(gtx.Ops)
+	event.Op(gtx.Ops, &p.panelTag)
+	for {
+		if _, ok := gtx.Event(pointer.Filter{Target: &p.panelTag, Kinds: pointer.Press}); !ok {
+			break
+		}
+		// swallow clicks on the panel itself
+	}
+	// panel chrome: opaque background + rounded border
+	bg := th.PanelTop
+	bg.A = 255
+	widget.FillRect(gtx, 0, 0, float32(panelW), float32(panelH), bg)
+	widget.StrokeRect(gtx, 0, 0, float32(panelW), float32(panelH), radius, th.Border)
+	layout.Inset{Top: unit.Dp(8), Left: unit.Dp(8), Right: unit.Dp(8), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min = image.Point{}
+		gtx.Constraints.Max.X = panelW - 2*pad
+		gtx.Constraints.Max.Y = panelH - 2*pad
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				// parameter name as the title, in the LED font
+				return widget.DrawPixelTextColor(gtx, key, cell, th.Label, color.NRGBA{})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min = image.Point{}
+				lbl := material.Label(docMth, size, doc)
+				lbl.Color = th.Label
+				lbl.MaxLines = 200
+				return lbl.Layout(gtx)
+			}),
+		)
+	})
+	area.Pop()
+	off.Pop()
+	op.Defer(gtx.Ops, m.Stop())
 }
 
 // layoutContent lays out the sections of the selected tab in a scrollable
@@ -609,11 +805,56 @@ func (p *patchEditor) layoutSection(gtx layout.Context, th *widget.Theme, sec se
 		widget.FillRect(gtx, float32(tx-2), float32(ty-1), float32(ts.X+4), float32(ts.Y+2), th.Background)
 		widget.Offset(gtx, tx, ty, func() { widget.DrawPixelText(gtx, sec.title, cell) })
 	})
-	return layout.Dimensions{Size: image.Pt(dims.Size.X, gap + dims.Size.Y)}
+	return layout.Dimensions{Size: image.Pt(dims.Size.X, gap+dims.Size.Y)}
 }
 
-// layoutItem lays out a single item.
+// layoutItem lays out a single item and wraps it in a hover area: hovering
+// the control starts the 5 s doc-overlay timer, a right-click opens the
+// doc overlay immediately.
 func (p *patchEditor) layoutItem(gtx layout.Context, th *widget.Theme, it item) layout.Dimensions {
+	dims := p.layoutItemBody(gtx, th, it)
+	tag, ok := p.hoverTags[it.key]
+	if !ok {
+		tag = &hoverTag{key: it.key}
+		p.hoverTags[it.key] = tag
+	}
+	// pass-through: the hover area sits on top of the widget's own hit
+	// area and must not block events to it
+	pass := pointer.PassOp{}.Push(gtx.Ops)
+	area := clip.Rect{Max: dims.Size}.Push(gtx.Ops)
+	event.Op(gtx.Ops, tag)
+	area.Pop()
+	pass.Pop()
+	for {
+		ev, ok := gtx.Event(pointer.Filter{
+			Target: tag,
+			Kinds:  pointer.Enter | pointer.Move | pointer.Leave | pointer.Press,
+		})
+		if !ok {
+			break
+		}
+		pe, ok := ev.(pointer.Event)
+		if !ok {
+			continue
+		}
+		switch pe.Kind {
+		case pointer.Enter, pointer.Move:
+			p.hover[it.key] = gtx.Now
+		case pointer.Leave:
+			delete(p.hover, it.key)
+		case pointer.Press:
+			if pe.Buttons&pointer.ButtonSecondary != 0 {
+				if _, ok := LookupParamDoc(p.docs, it.key); ok {
+					p.docKey = it.key
+				}
+			}
+		}
+	}
+	return dims
+}
+
+// layoutItemBody lays out the widget of a single item.
+func (p *patchEditor) layoutItemBody(gtx layout.Context, th *widget.Theme, it item) layout.Dimensions {
 	switch it.kind {
 	case itemKnob:
 		return p.knobs[it.key].Layout(gtx, th)

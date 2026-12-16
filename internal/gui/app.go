@@ -26,6 +26,9 @@ type screen interface {
 	Layout(gtx layout.Context, th *widget.Theme) layout.Dimensions
 	applyParam(key string, value any)
 	initDevice(c *jv1080.Client)
+	// needsFrame reports whether the screen needs continuous frames
+	// (e.g. for hover timers); the window is event-driven otherwise.
+	needsFrame() bool
 	// dirty reports whether the user changed the current patch since it
 	// was loaded (selecting another patch would discard the changes).
 	dirty() bool
@@ -100,8 +103,10 @@ type nameUpdate struct {
 }
 
 // NewApp returns the app with the patch edit screen and the sidebar
-// installed.
-func NewApp() *App {
+// installed. docs maps parameter keys to their manual description
+// (doc/param-docs.md) and may be nil; it is shown in the GUI as a doc
+// overlay on hover / right-click.
+func NewApp(docs map[string]string) *App {
 	a := &App{
 		th:      widget.DefaultTheme(),
 		updates: make(chan paramUpdate, 16),
@@ -109,7 +114,7 @@ func NewApp() *App {
 		nameUps: make(chan nameUpdate, 256),
 		status:  "patch/temp",
 	}
-	a.screen = newPatchEditor(a.send)
+	a.screen = newPatchEditor(a.send, docs)
 	a.sidebar = newSidebar(a.requestSelect)
 	a.sidebar.OnShow = a.loadNames
 	return a
@@ -342,7 +347,9 @@ drained:
 		}
 	}
 drained2:
-	if dirty {
+	if dirty || a.screen.needsFrame() {
+		// keep producing frames while there is new data or something
+		// time-based to update (e.g. a pending doc-overlay hover timer)
 		w.Invalidate()
 	}
 

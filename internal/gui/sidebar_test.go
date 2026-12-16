@@ -211,7 +211,7 @@ func TestSidebarHideToggle(t *testing.T) {
 }
 
 func TestAppRequestSelectDirtyWarning(t *testing.T) {
-	a := NewApp()
+	a := NewApp(nil)
 	ed := a.screen.(*patchEditor)
 
 	// clean editor: a patch selection goes straight through (no device ->
@@ -266,7 +266,7 @@ func TestAppRequestSelectDirtyWarning(t *testing.T) {
 }
 
 func TestAppApplyLoadInitializesEditor(t *testing.T) {
-	a := NewApp()
+	a := NewApp(nil)
 	ed := a.screen.(*patchEditor)
 
 	// dirty the editor, then load a patch: the editor must be initialized
@@ -322,7 +322,7 @@ type testError struct{}
 func (*testError) Error() string { return "test error" }
 
 func TestAppLoadNamesWithoutDevice(t *testing.T) {
-	a := NewApp()
+	a := NewApp(nil)
 	// no device: must be a no-op and must not block or panic
 	a.loadNames(sidebarPatch, 0)
 	a.loadNames(sidebarPerformance, 4)
