@@ -1,0 +1,358 @@
+package gui
+
+import (
+	"image"
+	"testing"
+	"time"
+
+	"gioui.org/f32"
+	"gioui.org/io/input"
+	"gioui.org/io/pointer"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
+
+	"go-jv-1080/internal/gui/widget"
+	"go-jv-1080/internal/jv1080"
+)
+
+// newTestSidebar returns a sidebar with a recording OnSelect.
+func newTestSidebar() (*sidebar, *[]sidebarKind, *[]int, *[]int) {
+	var kinds []sidebarKind
+	var groups, numbers []int
+	s := newSidebar(func(kind sidebarKind, group, number int) {
+		kinds = append(kinds, kind)
+		groups = append(groups, group)
+		numbers = append(numbers, number)
+	})
+	return s, &kinds, &groups, &numbers
+}
+
+func TestSidebarStructure(t *testing.T) {
+	s, _, _, _ := newTestSidebar()
+	// two tabs: PATCH / PERFORMANCE
+	if len(s.tabs.Labels) != 2 || s.tabs.Labels[0] != "PATCH" || s.tabs.Labels[1] != "PERFORMANCE" {
+		t.Errorf("tabs = %v, want [PATCH PERFORMANCE]", s.tabs.Labels)
+	}
+	// 11 group subtabs in two rows, matching jv1080.Banks
+	if len(sidebarGroups) != len(jv1080.Banks) {
+		t.Errorf("sidebarGroups = %d, want %d (len Banks)", len(sidebarGroups), len(jv1080.Banks))
+	}
+	labels := append([]string{}, s.groups[0].Labels...)
+	labels = append(labels, s.groups[1].Labels...)
+	want := []string{"USER", "PR-A", "PR-B", "PR-C", "GM", "CD-A", "CD-B", "XP-A", "XP-B", "XP-C", "XP-D"}
+	if len(labels) != len(want) {
+		t.Fatalf("group labels = %v, want %v", labels, want)
+	}
+	for i := range want {
+		if labels[i] != want[i] {
+			t.Errorf("group label %d = %q, want %q", i, labels[i], want[i])
+		}
+		if sidebarGroups[i].bank != jv1080.Banks[i] {
+			t.Errorf("group %d bank = %v, want %v", i, sidebarGroups[i].bank, jv1080.Banks[i])
+		}
+	}
+	// initially: patch tab, USER group, visible, nothing selected
+	if s.kind != sidebarPatch || s.group != 0 || !s.visible || s.selected != 0 {
+		t.Errorf("initial state: kind=%v group=%d visible=%v selected=%d", s.kind, s.group, s.visible, s.selected)
+	}
+	// entry counts: 128 patches, 32 performances
+	if n := s.entryCount(); n != jv1080.PatchCount {
+		t.Errorf("patch entry count = %d, want %d", n, jv1080.PatchCount)
+	}
+	s.setKind(sidebarPerformance)
+	if n := s.entryCount(); n != jv1080.PerformanceCount {
+		t.Errorf("performance entry count = %d, want %d", n, jv1080.PerformanceCount)
+	}
+}
+
+func TestSidebarRowLabels(t *testing.T) {
+	s, _, _, _ := newTestSidebar()
+	// preset banks have factory names without a device
+	if got := s.rowLabel(sidebarPatch, 1, 1); got != "001 64voicePiano" {
+		t.Errorf("PR-A 001 label = %q, want %q", got, "001 64voicePiano")
+	}
+	// GM bank factory name
+	if got := s.rowLabel(sidebarPatch, 4, 128); got != "128 Gun Shot" {
+		t.Errorf("GM 128 label = %q, want %q", got, "128 Gun Shot")
+	}
+	// user bank: no name until the device delivers one
+	if got := s.rowLabel(sidebarPatch, 0, 5); got != "005" {
+		t.Errorf("USER 005 label = %q, want %q", got, "005")
+	}
+	s.SetName(sidebarPatch, 0, 5, "MY BASS")
+	if got := s.rowLabel(sidebarPatch, 0, 5); got != "005 MY BASS" {
+		t.Errorf("USER 005 label after SetName = %q, want %q", got, "005 MY BASS")
+	}
+	// names are per kind/group/number
+	if got := s.rowLabel(sidebarPerformance, 0, 5); got != "005" {
+		t.Errorf("performance USER 005 label = %q, want %q (separate cache)", got, "005")
+	}
+	// expansion banks have no names at all
+	if got := s.rowLabel(sidebarPatch, 7, 1); got != "001" {
+		t.Errorf("XP-A 001 label = %q, want %q", got, "001")
+	}
+}
+
+func TestSidebarGroupSwitch(t *testing.T) {
+	s, _, _, _ := newTestSidebar()
+	var shown []int
+	s.OnShow = func(kind sidebarKind, group int) { shown = append(shown, group) }
+	s.setGroup(8) // XP-B
+	if s.group != 8 || s.selected != 0 {
+		t.Errorf("after setGroup(8): group=%d selected=%d", s.group, s.selected)
+	}
+	if len(shown) != 1 || shown[0] != 8 {
+		t.Errorf("OnShow calls = %v, want [8]", shown)
+	}
+	// the subtab of row 1 index 2 is highlighted, row 0 has none
+	if s.groups[1].Selected != 2 {
+		t.Errorf("row 1 selected = %d, want 2", s.groups[1].Selected)
+	}
+	if s.groups[0].Selected != -1 {
+		t.Errorf("row 0 selected = %d, want -1 (cleared)", s.groups[0].Selected)
+	}
+	s.setGroup(8) // no change, no callback
+	if len(shown) != 1 {
+		t.Errorf("OnShow calls after repeat = %v, want [8]", shown)
+	}
+	// kind switch keeps the group, resets the selection, reports OnShow
+	s.selected = 42
+	s.setKind(sidebarPerformance)
+	if s.kind != sidebarPerformance || s.group != 8 || s.selected != 0 {
+		t.Errorf("after setKind: kind=%v group=%d selected=%d", s.kind, s.group, s.selected)
+	}
+	if s.tabs.Selected != 1 {
+		t.Errorf("tabs selected = %d, want 1", s.tabs.Selected)
+	}
+	if len(shown) != 2 || shown[1] != 8 {
+		t.Errorf("OnShow calls = %v, want [8 8]", shown)
+	}
+}
+
+// sidebarFrame runs one layout frame of the sidebar with a real input
+// router, like the widget tests do.
+func sidebarFrame(r *input.Router, s *sidebar, th *widget.Theme, w, h int) {
+	ops := new(op.Ops)
+	gtx := layout.Context{
+		Source:      r.Source(),
+		Ops:         ops,
+		Constraints: layout.Exact(image.Pt(w, h)),
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+	}
+	s.Layout(gtx, th)
+	r.Frame(ops)
+}
+
+// click queues a press+release pair at (x, y) — one click — and a second
+// pair within the double-click duration — a double click when combined.
+func click(r *input.Router, x, y float32, t0 time.Duration) {
+	r.Queue(pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: f32.Pt(x, y), PointerID: 1, Time: t0})
+	r.Queue(pointer.Event{Kind: pointer.Release, Buttons: 0, Position: f32.Pt(x, y), PointerID: 1, Time: t0 + 10*time.Millisecond})
+}
+
+func TestSidebarDoubleClickSelects(t *testing.T) {
+	r := new(input.Router)
+	th := widget.DefaultTheme()
+	s, kinds, groups, numbers := newTestSidebar()
+
+	sidebarFrame(r, s, &th, 300, 400) // register the row tags
+	// first list row: tabs 24 + two group rows 24 each + inset 6 -> y0 = 78,
+	// row height 16, so the center of row 1 is (100, 86)
+	click(r, 100, 86, time.Second)      // single click: no selection
+	click(r, 100, 86, time.Second+50*time.Millisecond) // second click within 200 ms: double click
+	sidebarFrame(r, s, &th, 300, 400)
+
+	if len(*kinds) != 1 || (*kinds)[0] != sidebarPatch || (*groups)[0] != 0 || (*numbers)[0] != 1 {
+		t.Errorf("OnSelect = kind %v group %v number %v, want [PATCH 0 1]", *kinds, *groups, *numbers)
+	}
+	if s.selected != 1 {
+		t.Errorf("selected = %d, want 1", s.selected)
+	}
+
+	// a single click alone does not select
+	*kinds, *groups, *numbers = nil, nil, nil
+	click(r, 100, 86+16, time.Second+2*time.Second) // row 2, long after the last click
+	sidebarFrame(r, s, &th, 300, 400)
+	if len(*numbers) != 0 {
+		t.Errorf("single click selected %v, want none", *numbers)
+	}
+}
+
+func TestSidebarHideToggle(t *testing.T) {
+	r := new(input.Router)
+	th := widget.DefaultTheme()
+	s, _, _, _ := newTestSidebar()
+	if !s.visible {
+		t.Fatal("sidebar initially hidden, want visible")
+	}
+	frame := func() {
+		ops := new(op.Ops)
+		gtx := layout.Context{
+			Source:      r.Source(),
+			Ops:         ops,
+			Constraints: layout.Exact(image.Pt(300, 400)),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		}
+		s.layoutToggle(gtx, &th)
+		r.Frame(ops)
+	}
+	frame() // register the toggle tag
+	r.Queue(pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: f32.Pt(7, 200), PointerID: 1, Time: time.Second})
+	frame()
+	if s.visible {
+		t.Error("after toggle click: visible = true, want false")
+	}
+	r.Queue(pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: f32.Pt(7, 200), PointerID: 1, Time: 2 * time.Second})
+	frame()
+	if !s.visible {
+		t.Error("after second toggle click: visible = false, want true")
+	}
+}
+
+func TestAppRequestSelectDirtyWarning(t *testing.T) {
+	a := NewApp()
+	ed := a.screen.(*patchEditor)
+
+	// clean editor: a patch selection goes straight through (no device ->
+	// status message, no pending dialog)
+	a.requestSelect(sidebarPatch, 2, 5)
+	if a.pending != nil {
+		t.Fatalf("pending = %v on a clean editor, want nil", a.pending)
+	}
+	a.mu.Lock()
+	st := a.status
+	a.mu.Unlock()
+	if st != "no device connected" {
+		t.Errorf("status = %q, want %q", st, "no device connected")
+	}
+
+	// user edit marks the editor dirty
+	ed.knobs["patch/temp/common/level"].OnChange(77)
+	if !ed.dirty() {
+		t.Fatal("editor not dirty after a knob change")
+	}
+	// selecting another patch now defers the selection into the dialog
+	a.requestSelect(sidebarPatch, 3, 9)
+	if a.pending == nil || a.pending.kind != sidebarPatch || a.pending.group != 3 || a.pending.number != 9 {
+		t.Fatalf("pending = %+v, want patch group 3 number 9", a.pending)
+	}
+	// cancel dismisses without selecting
+	a.cancelPending()
+	if a.pending != nil {
+		t.Fatalf("pending after cancel = %+v, want nil", a.pending)
+	}
+	// still dirty: select again, then discard -> selection runs (no device)
+	a.requestSelect(sidebarPatch, 3, 9)
+	if a.pending == nil {
+		t.Fatal("pending = nil, want the warning dialog again")
+	}
+	a.discardChanges()
+	if a.pending != nil {
+		t.Fatalf("pending after discard = %+v, want nil", a.pending)
+	}
+	a.mu.Lock()
+	st = a.status
+	a.mu.Unlock()
+	if st != "no device connected" {
+		t.Errorf("status after discard = %q, want %q (doSelect ran)", st, "no device connected")
+	}
+
+	// a performance selection does not warn even when the patch is dirty
+	a.requestSelect(sidebarPerformance, 0, 3)
+	if a.pending != nil {
+		t.Fatalf("pending = %+v for a performance selection, want nil (no patch load involved)", a.pending)
+	}
+}
+
+func TestAppApplyLoadInitializesEditor(t *testing.T) {
+	a := NewApp()
+	ed := a.screen.(*patchEditor)
+
+	// dirty the editor, then load a patch: the editor must be initialized
+	// with the patch parameters and the dirty flag must be cleared
+	ed.knobs["patch/temp/common/level"].OnChange(10)
+	patch := jv1080.NewPatch(jv1080.TemporaryPatchArea())
+	patch.SetPatchLevel(99)
+	patch.SetName("LOADED")
+	a.applyLoad(loadResult{kind: sidebarPatch, group: 1, number: 7, patch: patch})
+
+	if got := ed.knobs["patch/temp/common/level"].Value(); got != 99 {
+		t.Errorf("level knob after load = %d, want 99", got)
+	}
+	if got := ed.name.Text(); got != "LOADED" {
+		t.Errorf("name after load = %q, want %q", got, "LOADED")
+	}
+	if ed.dirty() {
+		t.Error("editor still dirty after loadPatch, want clean")
+	}
+	if a.sidebar.selected != 7 || a.sidebar.group != 1 || a.sidebar.kind != sidebarPatch {
+		t.Errorf("sidebar selection = kind %v group %d number %d, want PATCH/1/7", a.sidebar.kind, a.sidebar.group, a.sidebar.selected)
+	}
+
+	// a failed load keeps the editor untouched and reports the error
+	// (OnChange only marks dirty + sends; the knob value stays at the
+	// loaded 99)
+	ed.knobs["patch/temp/common/level"].OnChange(11)
+	a.applyLoad(loadResult{kind: sidebarPatch, group: 1, number: 8, err: errTest})
+	if got := ed.knobs["patch/temp/common/level"].Value(); got != 99 {
+		t.Errorf("level knob after failed load = %d, want 99 (untouched)", got)
+	}
+	if !ed.dirty() {
+		t.Error("editor not dirty after edit + failed load, want dirty")
+	}
+	a.mu.Lock()
+	st := a.status
+	a.mu.Unlock()
+	if st != "select failed: test error" {
+		t.Errorf("status after failed load = %q, want %q", st, "select failed: test error")
+	}
+
+	// a performance select marks the sidebar selection
+	a.applyLoad(loadResult{kind: sidebarPerformance, group: 0, number: 3})
+	if a.sidebar.kind != sidebarPerformance || a.sidebar.selected != 3 {
+		t.Errorf("sidebar after perf select = kind %v number %d, want PERFORMANCE/3", a.sidebar.kind, a.sidebar.selected)
+	}
+}
+
+var errTest = &testError{}
+
+type testError struct{}
+
+func (*testError) Error() string { return "test error" }
+
+func TestAppLoadNamesWithoutDevice(t *testing.T) {
+	a := NewApp()
+	// no device: must be a no-op and must not block or panic
+	a.loadNames(sidebarPatch, 0)
+	a.loadNames(sidebarPerformance, 4)
+	if a.nameGen != 2 {
+		t.Errorf("nameGen = %d, want 2 (both calls ran)", a.nameGen)
+	}
+}
+
+func TestSidebarLayoutSmoke(t *testing.T) {
+	r := new(input.Router)
+	th := widget.DefaultTheme()
+	s, _, _, _ := newTestSidebar()
+	for _, kind := range []sidebarKind{sidebarPatch, sidebarPerformance} {
+		s.setKind(kind)
+		for g := range sidebarGroups {
+			s.setGroup(g)
+			sidebarFrame(r, s, &th, 300, 500)
+		}
+	}
+	// setSelected switches tabs without OnShow
+	var shows int
+	s.OnShow = func(kind sidebarKind, group int) { shows++ }
+	s.setSelected(sidebarPerformance, 10, 32)
+	if s.kind != sidebarPerformance || s.group != 10 || s.selected != 32 {
+		t.Errorf("setSelected: kind=%v group=%d selected=%d", s.kind, s.group, s.selected)
+	}
+	if shows != 0 {
+		t.Errorf("OnShow called %d times by setSelected, want 0", shows)
+	}
+	if s.tabs.Selected != 1 || s.groups[1].Selected != 4 {
+		t.Errorf("tabs after setSelected: tab=%d row1=%d, want 1/4", s.tabs.Selected, s.groups[1].Selected)
+	}
+}

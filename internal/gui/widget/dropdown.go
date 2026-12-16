@@ -217,6 +217,9 @@ func (d *Dropdown) layoutRow(gtx layout.Context, th *Theme, w, i int) layout.Dim
 	return layout.Dimensions{Size: image.Pt(w, rh)}
 }
 
+// FitCell is fitCell exported for the app layer (e.g. the sidebar rows).
+func FitCell(gtx layout.Context, s string, maxW int) int { return fitCell(gtx, s, maxW) }
+
 // fitCell returns the dot-matrix cell size for s that fits into maxW px,
 // at most gtx.Dp(FontCellDp) and at least 1 px.
 func fitCell(gtx layout.Context, s string, maxW int) int {
