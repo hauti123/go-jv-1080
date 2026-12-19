@@ -36,9 +36,10 @@ type patchEditor struct {
 	tabs *widget.Tabs
 	list layout.List
 
-	knobs   map[string]*widget.Knob
-	toggles map[string]*widget.Toggle   // key -> on/off switch, e.g. "patch/temp/tone/1/switch"
-	dds     map[string]*widget.Dropdown // key -> dropdown, e.g. "patch/temp/common/efxtype"
+	knobs    map[string]*widget.Knob
+	toggles  map[string]*widget.Toggle      // key -> on/off switch, e.g. "patch/temp/tone/1/switch"
+	dds      map[string]*widget.Dropdown    // key -> dropdown, e.g. "patch/temp/common/efxtype"
+	switches map[string]*widget.SwitchKnob  // key -> multi-position switch, e.g. "patch/temp/common/ctrl1hold"
 	envs    map[string]*widget.Envelope // block key -> envelope, e.g. "patch/temp/tone/1/pitch"
 	eq      *widget.Curve               // the STEREO-EQ curve widget of the EFX section
 	waves   map[int]*waveSel            // tone 1-4 -> wave group + wave number dropdowns
@@ -58,6 +59,21 @@ type patchEditor struct {
 	docKey    string               // key of the parameter whose doc overlay is open ("" = closed)
 	scrimTag  docTag               // full-area hit area behind the overlay
 	panelTag  docTag               // hit area of the overlay panel itself
+
+	// viewport geometry, recorded during Layout so dropdown overlays know
+	// how much space there is below them (open direction): viewH is the
+	// height of this screen's area, listTop the y of the scrollable content
+	// within it, itemTop[key] the y of each item within the window, taking
+	// the current scroll offset (scrollPx) into account
+	viewH   int
+	listTop int
+	tabH    int
+	tabIdx  int
+	scrollPx int
+	secH    []int // last known height of each section of the current tab
+	secTop  []int // content-relative y of each section
+	curBaseY int  // window y of the current section's content top
+	itemTop map[string]int
 }
 
 // hoverTag is the event tag of one item's hover/right-click area.
@@ -81,19 +97,24 @@ const (
 	itemKnob     itemKind = iota // a knob, looked up in knobs by key
 	itemToggle                   // an on/off switch, looked up in toggles by key
 	itemDD                       // a dropdown list, looked up in dds by key
+	itemSwitch                   // a multi-position switch knob, looked up in switches by key
 	itemWave                     // one line of a tone: SWITCH toggle + WAVE GRP + WAVE dropdowns (key = "patch/temp/tone/N")
 	itemEnv                      // an envelope editor, looked up in envs by block key
 	itemText                     // the patch name field (key = "patch/temp/common/name")
+	itemSwitchRow                // one line of switch knobs, looked up in switches by each of keys
+	itemDDPair                   // one line of two dropdowns, looked up in dds by each of keys
 	itemEQ                       // the STEREO-EQ curve widget (key = eqKey), shown only for EFX type STEREO-EQ
 	itemEQKnobs                  // the one-line knob row below the curve widget (LOW, P1, P2, HIGH, LEVEL), same visibility
 )
 
 // item is one entry of a section: rows of consecutive knob items are
 // packed into a knob row at layout time; all other kinds get a row of
-// their own.
+// their own. Composite kinds (itemSwitchRow, itemDDPair) use keys for
+// the widgets of the line.
 type item struct {
-	kind itemKind
-	key  string
+	kind  itemKind
+	key   string
+	keys  []string
 }
 
 // section is a titled group of items within a tab.
@@ -183,12 +204,14 @@ func newPatchEditor(send func(key string, value any), docs map[string]string) *p
 		knobs:     make(map[string]*widget.Knob),
 		toggles:   make(map[string]*widget.Toggle),
 		dds:       make(map[string]*widget.Dropdown),
+		switches:  make(map[string]*widget.SwitchKnob),
 		envs:      make(map[string]*widget.Envelope),
 		waves:     make(map[int]*waveSel),
 		list:      layout.List{Axis: layout.Vertical},
 		docs:      docs,
 		hoverTags: make(map[string]*hoverTag),
 		hover:     make(map[string]time.Time),
+		itemTop:  make(map[string]int),
 	}
 	// every widget edit goes through p.send and marks the current patch
 	// as changed (dirty); device-originated updates via applyParam and
@@ -249,21 +272,91 @@ func isSwitchParam(param jv1080.Param) bool {
 	return param.Kind == jv1080.KindRaw && param.Min == 0 && param.Max == 1
 }
 
-// itemKindFor returns the widget kind for a parameter key: 0/1
-// parameters become on/off toggles, everything else a knob.
+// switchLabel holds the widget labels of an on/off switch: the title
+// below the switch and the names of the two states shown next to the
+// cap positions (on = value 1, off = value 0).
+type switchLabel struct {
+	title, on, off string
+}
+
+// controlSwitchLabels overrides title and state labels of the CONTROL
+// section switches with the device's own option names (see
+// doc/jv-1080-midi.md, patch common 0x33-0x38) — e.g. KEY ASSIGN shows
+// SOLO/POLY instead of ON/OFF.
+var controlSwitchLabels = map[string]switchLabel{
+	"patch/temp/common/assign":     {"KEY ASSIGN", "SOLO", "POLY"},
+	"patch/temp/common/legato":       {"LEGATO", "ON", "OFF"},
+	"patch/temp/common/portamento":  {"PORTA SW", "ON", "OFF"},
+	"patch/temp/common/portmode":    {"PORTA MODE", "LEGATO", "NORMAL"},
+	"patch/temp/common/porttype":    {"PORTA TYPE", "TIME", "RATE"},
+	"patch/temp/common/portstart":   {"PORTA START", "NOTE", "PITCH"},
+}
+
+// patchControlSources are the patch control source options (see
+// doc/jv-1080-midi.md, *P, patch common 0x3A/0x3B, values 0-15) shown in
+// the CTRL2/3 SRC dropdowns.
+var patchControlSources = []string{
+	"OFF", "SYS-CTRL1", "SYS-CTRL2", "MODULATION", "BREATH", "FOOT",
+	"VOLUME", "PAN", "EXPRESSION", "BENDER", "AFTERTOUCH",
+	"LFO1", "LFO2", "VELOCITY", "KEYFOLLOW", "PLAYMATE",
+}
+
+// holdPeakLabels are the three positions of the hold/peak switches
+// (patch common 0x3C-0x3F, values 0-2: OFF, HOLD, PEAK).
+var holdPeakLabels = []string{"OFF", "HOLD", "PEAK"}
+
+// controlWidget describes the widget kind, title and value labels of a
+// CONTROL section parameter that is not a plain knob or on/off toggle.
+type controlWidget struct {
+	kind   itemKind
+	title  string
+	labels []string // dropdown options / switch knob position labels
+}
+
+// controlWidgets maps CONTROL section parameters to their special widgets:
+// the control source selects become dropdowns, the hold/peak parameters
+// become 3-position switch knobs. For all of them the wire value equals the
+// position index.
+var controlWidgets = map[string]controlWidget{
+	"patch/temp/common/ctrl2src":  {itemDD, "CTRL2 SRC", patchControlSources},
+	"patch/temp/common/ctrl3src":  {itemDD, "CTRL3 SRC", patchControlSources},
+	"patch/temp/common/efxhold":   {itemSwitch, "EFX HOLD", holdPeakLabels},
+	"patch/temp/common/ctrl1hold": {itemSwitch, "CTRL1 HOLD", holdPeakLabels},
+	"patch/temp/common/ctrl2hold": {itemSwitch, "CTRL2 HOLD", holdPeakLabels},
+	"patch/temp/common/ctrl3hold": {itemSwitch, "CTRL3 HOLD", holdPeakLabels},
+}
+
+// itemKindFor returns the widget kind for a parameter key: CONTROL section
+// parameters with a special widget (see controlWidgets) become dropdowns or
+// switch knobs, 0/1 parameters become on/off toggles, everything else a knob.
 func itemKindFor(key string) itemKind {
+	if cw, ok := controlWidgets[key]; ok {
+		return cw.kind
+	}
 	if param, err := jv1080.ResolveParam(key); err == nil && isSwitchParam(param) {
 		return itemToggle
 	}
 	return itemKnob
 }
 
-// addParam creates the widget for a parameter — a Toggle for 0/1
-// parameters, a knob otherwise — and wires its OnChange to send.
+// addParam creates the widget for a parameter — a Dropdown or SwitchKnob for
+// parameters with a special CONTROL widget, a Toggle for 0/1 parameters, a
+// knob otherwise — and wires its OnChange to send.
 func (p *patchEditor) addParam(param jv1080.Param) {
+	if cw, ok := controlWidgets[param.Key]; ok {
+		p.addControlWidget(param.Key, cw)
+		return
+	}
 	if isSwitchParam(param) {
 		name := param.Key[strings.LastIndex(param.Key, "/")+1:]
-		p.addToggle(param.Key, knobTitle(param.Block, name))
+		title := knobTitle(param.Block, name)
+		p.addToggle(param.Key, title)
+		if lbl, ok := controlSwitchLabels[param.Key]; ok {
+			tg := p.toggles[param.Key]
+			tg.Title = lbl.title
+			tg.OnLabel = lbl.on
+			tg.OffLabel = lbl.off
+		}
 		return
 	}
 	p.addKnob(param)
@@ -301,6 +394,22 @@ func (p *patchEditor) addToggle(key, title string) {
 	tg := widget.NewToggle(title, key)
 	tg.OnChange = func(on bool) { p.send(key, on) }
 	p.toggles[key] = tg
+}
+
+// addControlWidget creates the dropdown or multi-position switch knob of a
+// CONTROL section parameter and wires its OnChange to send the position
+// index (for these parameters the wire value equals the index).
+func (p *patchEditor) addControlWidget(key string, cw controlWidget) {
+	switch cw.kind {
+	case itemDD:
+		dd := widget.NewDropdown(cw.title, key, cw.labels)
+		dd.OnChange = func(i int) { p.send(key, i) }
+		p.dds[key] = dd
+	case itemSwitch:
+		sw := widget.NewSwitchKnob(cw.title, key, cw.labels)
+		sw.OnChange = func(pos int) { p.send(key, pos) }
+		p.switches[key] = sw
+	}
 }
 
 // addEnvelope creates the 4-point envelope editor for a tone sub-block
@@ -469,9 +578,10 @@ func (p *patchEditor) buildCommon() {
 	efx := numbered("efxprm", 12)
 	efx = append(efx, "efxout", "efxlevel", "efxchorus", "efxreverb",
 		"efxctrl1src", "efxctrl1depth", "efxctrl2src", "efxctrl2depth")
+	// the hold/peak switches get their own line above the control source
+	// dropdowns, which share one line (see the CONTROL special case below)
 	ctrl := []string{"assign", "legato", "bendup", "benddown", "portamento",
-		"portmode", "porttype", "portstart", "porttime", "ctrl2src", "ctrl3src",
-		"efxhold", "ctrl1hold", "ctrl2hold", "ctrl3hold"}
+		"portmode", "porttype", "portstart", "porttime"}
 	defs := []struct {
 		title string
 		names []string
@@ -501,6 +611,12 @@ func (p *patchEditor) buildCommon() {
 			}
 			key := commonKey(n)
 			items = append(items, item{kind: itemKindFor(key), key: key})
+		}
+		if d.title == "CONTROL" {
+			items = append(items,
+				item{kind: itemSwitchRow, keys: []string{commonKey("efxhold"), commonKey("ctrl1hold"), commonKey("ctrl2hold"), commonKey("ctrl3hold")}},
+				item{kind: itemDDPair, keys: []string{commonKey("ctrl2src"), commonKey("ctrl3src")}},
+			)
 		}
 		secs = append(secs, section{title: d.title, items: items})
 	}
@@ -606,6 +722,9 @@ func (p *patchEditor) ensureAllParams(secs []section, block string) []section {
 	for _, s := range secs {
 		for _, it := range s.items {
 			seen[it.key] = true
+			for _, k := range it.keys {
+				seen[k] = true
+			}
 		}
 	}
 	inBlock := func(b string) bool {
@@ -625,6 +744,9 @@ func (p *patchEditor) ensureAllParams(secs []section, block string) []section {
 		}
 		if _, ok := p.dds[param.Key]; ok {
 			continue // already a dropdown (e.g. the EFX type)
+		}
+		if _, ok := p.switches[param.Key]; ok {
+			continue // already a switch knob (e.g. a hold/peak switch)
 		}
 		if _, ok := p.knobs[param.Key]; !ok {
 			if _, ok := p.toggles[param.Key]; !ok {
@@ -660,11 +782,15 @@ func (p *patchEditor) Layout(gtx layout.Context, th *widget.Theme) layout.Dimens
 	// in the same frame, i.e. one click switches the doc)
 	p.drainScrim(gtx)
 	p.checkHover(gtx)
+	p.viewH = gtx.Constraints.Max.Y
 	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return p.tabs.Layout(gtx, th)
+			d := p.tabs.Layout(gtx, th)
+			p.tabH = d.Size.Y
+			return d
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			p.listTop = p.tabH + gtx.Dp(unit.Dp(6))
 			return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return p.layoutContent(gtx, th)
 			})
@@ -849,8 +975,30 @@ func (p *patchEditor) layoutDocOverlay(gtx layout.Context, th *widget.Theme) {
 // list.
 func (p *patchEditor) layoutContent(gtx layout.Context, th *widget.Theme) layout.Dimensions {
 	secs := p.content[p.tabs.Selected]
+	if p.tabs.Selected != p.tabIdx || len(p.secH) != len(secs) {
+		// section heights are cached per tab; reset on tab switch so the
+		// scroll-offset estimate below never uses another tab's heights
+		p.tabIdx = p.tabs.Selected
+		p.secH = make([]int, len(secs))
+		p.secTop = make([]int, len(secs))
+	}
+	// scroll offset in px from the list position and the last known
+	// section heights (heights are stable across frames)
+	scroll := p.list.Position.Offset
+	for j := 0; j < p.list.Position.First && j < len(p.secH); j++ {
+		scroll += p.secH[j]
+	}
+	p.scrollPx = scroll
 	return p.list.Layout(gtx, len(secs), func(gtx layout.Context, i int) layout.Dimensions {
-		return p.layoutSection(gtx, th, secs[i])
+		base := 0
+		for j := 0; j < i; j++ {
+			base += p.secH[j]
+		}
+		p.secTop[i] = base
+		p.curBaseY = p.listTop + base - p.scrollPx
+		d := p.layoutSection(gtx, th, secs[i])
+		p.secH[i] = d.Size.Y
+		return d
 	})
 }
 
@@ -859,7 +1007,13 @@ func (p *patchEditor) layoutContent(gtx layout.Context, th *widget.Theme) layout
 // The items are laid out as knob rows (consecutive knobs/toggles packed
 // per row) and full-width rows for the other item kinds.
 func (p *patchEditor) layoutSection(gtx layout.Context, th *widget.Theme, sec section) layout.Dimensions {
-	var children []layout.FlexChild
+	// secChild is one line of the section plus the items it contains (for
+	// recording each item's y offset, used by the dropdown overlays)
+	type secChild struct {
+		items []item
+		w     layout.Widget
+	}
+	var children []secChild
 	// strict grid: each control occupies one cell of KnobDp + 12 dp gap,
 	// rows are left-aligned (not spread over the full width) and wrap to a
 	// new line when the controls of the section do not fit in one line
@@ -872,7 +1026,7 @@ func (p *patchEditor) layoutSection(gtx layout.Context, th *widget.Theme, sec se
 		}
 		r := append([]item(nil), row...)
 		row = nil
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		children = append(children, secChild{items: r, w: func(gtx layout.Context) layout.Dimensions {
 			kids := make([]layout.FlexChild, len(r))
 			for i, it := range r {
 				it := it
@@ -883,13 +1037,13 @@ func (p *patchEditor) layoutSection(gtx layout.Context, th *widget.Theme, sec se
 				})
 			}
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceEnd}.Layout(gtx, kids...)
-		}))
+		}})
 	}
 	for _, it := range sec.items {
 		if !p.showItem(it) {
 			continue // e.g. the EQ curve line while another EFX type is selected
 		}
-		if it.kind == itemKnob || it.kind == itemToggle {
+		if it.kind == itemKnob || it.kind == itemToggle || it.kind == itemSwitch {
 			if len(row) == perRow {
 				flush() // row full: wrap to a new line
 			}
@@ -898,19 +1052,34 @@ func (p *patchEditor) layoutSection(gtx layout.Context, th *widget.Theme, sec se
 		}
 		flush()
 		it := it
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		children = append(children, secChild{items: []item{it}, w: func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return p.layoutItem(gtx, th, it)
 			})
-		}))
+		}})
 	}
 	flush()
 	// content with padding; the top inset leaves room for the title
-	// embedded in the top border
+	// embedded in the top border. Children are stacked manually so each
+	// item's y offset is known (dropdown overlays need it).
 	dims := layout.Inset{Top: unit.Dp(14), Left: unit.Dp(6), Right: unit.Dp(6), Bottom: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		d := layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-		d.Size.X = gtx.Constraints.Max.X // border spans the full width
-		return d
+		y := 0
+		for _, ch := range children {
+			// item y within the window: section base + gap above the
+			// border (8 dp) + top inset (14 dp) + row offset
+			itemY := p.curBaseY + gtx.Dp(unit.Dp(8)) + gtx.Dp(unit.Dp(14)) + y
+			for _, it := range ch.items {
+				p.itemTop[it.key] = itemY
+				for _, k := range it.keys {
+					p.itemTop[k] = itemY
+				}
+			}
+			off := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
+			d := ch.w(gtx)
+			off.Pop()
+			y += d.Size.Y
+		}
+		return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, y)} // border spans the full width
 	})
 	// gap above the top border, separating it from the previous section.
 	// It must sit inside the section (the list clips at its top edge), so
@@ -935,6 +1104,12 @@ func (p *patchEditor) layoutSection(gtx layout.Context, th *widget.Theme, sec se
 // doc overlay immediately.
 func (p *patchEditor) layoutItem(gtx layout.Context, th *widget.Theme, it item) layout.Dimensions {
 	p.now = gtx.Now // knob OnChange callbacks fire inside layoutItemBody and need the frame time
+	// hand the viewport geometry to the dropdown(s) of this item so the
+	// open list can pick its direction and cap its height
+	if dd, ok := p.dds[it.key]; ok {
+		dd.ViewH = p.viewH
+		dd.TopY = p.itemTop[it.key]
+	}
 	dims := p.layoutItemBody(gtx, th, it)
 	tag, ok := p.hoverTags[it.key]
 	if !ok {
@@ -985,10 +1160,43 @@ func (p *patchEditor) layoutItemBody(gtx layout.Context, th *widget.Theme, it it
 		return p.toggles[it.key].Layout(gtx, th)
 	case itemDD:
 		return p.dds[it.key].Layout(gtx, th)
+	case itemSwitch:
+		return p.switches[it.key].Layout(gtx, th)
 	case itemText:
 		return p.name.Layout(gtx, th)
 	case itemEnv:
 		return p.envs[it.key].Layout(gtx, th)
+	case itemDDPair:
+		// one line: two dropdowns side by side, each at the nominal box
+		// width (a Flex row would shrink the second one to the remaining
+		// space, making the boxes different sizes)
+		bw := gtx.Dp(widget.DropdownWidthDp)
+		gap := gtx.Dp(unit.Dp(12))
+		h := 0
+		for i, k := range it.keys {
+			k := k
+			off := op.Offset(image.Pt(i*(bw+gap), 0)).Push(gtx.Ops)
+			cgtx := gtx
+			cgtx.Constraints.Max.X = bw
+			d := p.layoutItem(cgtx, th, item{kind: itemDD, key: k})
+			off.Pop()
+			if d.Size.Y > h {
+				h = d.Size.Y
+			}
+		}
+		return layout.Dimensions{Size: image.Pt(len(it.keys)*(bw+gap)-gap, h)}
+	case itemSwitchRow:
+		// one line: the switch knobs of the keys, packed like a knob row
+		kids := make([]layout.FlexChild, len(it.keys))
+		for i, k := range it.keys {
+			k := k
+			kids[i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return p.layoutItem(gtx, th, item{kind: itemSwitch, key: k})
+				})
+			})
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceEnd}.Layout(gtx, kids...)
 	case itemEQ:
 		return p.eq.Layout(gtx, th)
 	case itemEQKnobs:
@@ -997,6 +1205,8 @@ func (p *patchEditor) layoutItemBody(gtx layout.Context, th *widget.Theme, it it
 		// one line: SWITCH toggle, WAVE GRP dropdown, WAVE dropdown
 		t, _ := strconv.Atoi(strings.TrimPrefix(it.key, "patch/temp/tone/"))
 		w := p.waves[t]
+		w.grp.ViewH, w.grp.TopY = p.viewH, p.itemTop[it.key]
+		w.dd.ViewH, w.dd.TopY = p.viewH, p.itemTop[it.key]
 		sw := p.toggles[toneKey(t, "", "switch")]
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceEnd}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return sw.Layout(gtx, th) }),
@@ -1139,6 +1349,12 @@ func (p *patchEditor) applyParam(key string, value any) {
 			if n, ok := asInt(value); ok {
 				p.applyEFXType(n)
 			}
+		}
+		return
+	}
+	if sw, ok := p.switches[key]; ok {
+		if n, ok := asInt(value); ok {
+			sw.Set(n)
 		}
 		return
 	}

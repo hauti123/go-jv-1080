@@ -13,10 +13,10 @@ import (
 
 // Toggle is an on/off slide switch in the MK-II style of the other
 // widgets: a vertical track with a sliding square metal cap (top = on,
-// bottom = off) and ON/OFF dot-matrix labels to the right of the track
-// at the two cap positions; the label of the active state is lit green,
-// the inactive one is dark. It occupies the same footprint as a Knob
-// (KnobDp wide, KnobDp + titleDp tall including the mandatory Title
+// bottom = off) and state labels in dot-matrix font to the right of the
+// track at the two cap positions; the label of the active state is lit
+// green, the inactive one is dark. It occupies the same footprint as a
+// Knob (KnobDp wide, KnobDp + titleDp tall including the mandatory Title
 // below), so it can be packed into knob rows.
 //
 // A Toggle is bound to a device parameter through Key, a path-like
@@ -28,6 +28,12 @@ import (
 type Toggle struct {
 	Title string // mandatory, written below the switch
 	Key   string // device parameter key this switch is bound to
+
+	// OnLabel and OffLabel name the two switch states next to the cap
+	// positions (top = on, bottom = off), e.g. "SOLO"/"POLY" for the key
+	// assign mode. Empty defaults to "ON"/"OFF".
+	OnLabel  string
+	OffLabel string
 
 	on bool
 
@@ -118,13 +124,23 @@ func (t *Toggle) processEvents(gtx layout.Context) {
 }
 
 // draw renders the vertical slide switch: track, square sliding cap
-// (top = on, bottom = off), ON/OFF labels to the right of the track at
+// (top = on, bottom = off), state labels to the right of the track at
 // the cap positions (active label lit, inactive dark) and the title
 // below.
 func (t *Toggle) draw(gtx layout.Context, th *Theme, size float64) {
 	cx, cy := size/2, size/2
 	cell := gtx.Dp(FontCellDp)
-	lsz := PixelTextSize("OFF", cell) // "OFF" is the wider of the two labels
+	onLabel, offLabel := t.OnLabel, t.OffLabel
+	if onLabel == "" {
+		onLabel = "ON"
+	}
+	if offLabel == "" {
+		offLabel = "OFF"
+	}
+	lsz := PixelTextSize(offLabel, cell) // the wider of the two state labels
+	if on := PixelTextSize(onLabel, cell); on.X > lsz.X {
+		lsz = on
+	}
 
 	// vertical track left of the labels; the track+labels assembly is
 	// centered in the cell. The track is only as tall as the two cap
@@ -158,9 +174,9 @@ func (t *Toggle) draw(gtx layout.Context, th *Theme, size float64) {
 	marker := rgb(0xD9D5CA)
 	strokeLine(gtx, f32.Pt(float32(capX-capHalf+1), float32(capY)), f32.Pt(float32(capX+capHalf-1), float32(capY)), 2, marker)
 
-	// ON/OFF labels to the right of the track, each aligned with its cap
-	// position: ON at the top, OFF at the bottom; the active one lit
-	// green, the inactive one dark
+	// state labels to the right of the track, each aligned with its cap
+	// position: on label at the top, off label at the bottom; the active
+	// one lit green, the inactive one dark
 	lx := int(x0 + tw + 4)
 	onY := int(y0+2+capHalf) - lsz.Y/2
 	offY := int(y0+thh-2-capHalf) - lsz.Y/2
@@ -172,8 +188,8 @@ func (t *Toggle) draw(gtx layout.Context, th *Theme, size float64) {
 			Offset(gtx, lx, y, func() { DrawPixelTextColor(gtx, label, cell, dark, dark) })
 		}
 	}
-	drawLabel("ON", onY, t.on)
-	drawLabel("OFF", offY, !t.on)
+	drawLabel(onLabel, onY, t.on)
+	drawLabel(offLabel, offY, !t.on)
 
 	// mandatory title below the switch
 	ts := PixelTextSize(t.Title, cell)
