@@ -202,6 +202,68 @@ func TestDocOverlayClosesOnClickOutside(t *testing.T) {
 	}
 }
 
+// TestDocOverlayHoverTimerResetOnKnobChange verifies that changing a
+// knob's value while hovering it restarts the 5 s doc-overlay hover
+// timer: the overlay must not open while the knob is being turned (a
+// mouse-wheel change produces no pointer move that would reset it).
+func TestDocOverlayHoverTimerResetOnKnobChange(t *testing.T) {
+	p, r := newDocTestEditor()
+	th := widget.DefaultTheme()
+	t0 := time.Now()
+
+	docItemFrame(p, r, &th, t0) // register the hover area and the knob
+	r.Queue(pointer.Event{
+		Kind:      pointer.Move,
+		Position:  f32.Pt(10, 10), // over the knob
+		PointerID: 1,
+		Time:      0,
+	})
+	docItemFrame(p, r, &th, t0) // delivers Enter -> hover starts at t0
+	if _, ok := p.hover[docTestKey]; !ok {
+		t.Fatal("hover not started after pointer move over the knob")
+	}
+
+	// 4 s of hover: still closed
+	docFullFrame(p, r, &th, t0.Add(4*time.Second))
+	if p.docKey != "" {
+		t.Fatalf("overlay opened after 4 s (docKey=%q), want still closed", p.docKey)
+	}
+
+	// turn the knob with one mouse-wheel notch at t0+4s: the value
+	// change must reset the hover timer to t0+4s (the scroll is routed
+	// against the item frame's hit tree, so lay out the item at the
+	// origin once more before queueing it)
+	docItemFrame(p, r, &th, t0.Add(4*time.Second))
+	r.Queue(pointer.Event{
+		Kind:     pointer.Scroll,
+		Scroll:   f32.Pt(0, -120), // one notch up
+		Position: f32.Pt(10, 10),
+		Time:     0,
+	})
+	docItemFrame(p, r, &th, t0.Add(4*time.Second))
+	if got := p.knobs[docTestKey].Value(); got == 0 {
+		t.Fatal("knob value did not change on scroll")
+	}
+	since, ok := p.hover[docTestKey]
+	if !ok {
+		t.Fatal("hover entry lost after knob change")
+	}
+	if want := t0.Add(4 * time.Second); !since.Equal(want) {
+		t.Fatalf("hover timer after knob change = %v, want reset to %v", since, want)
+	}
+
+	// 6 s after the hover started (only 2 s after the reset): still closed
+	docFullFrame(p, r, &th, t0.Add(6*time.Second))
+	if p.docKey != "" {
+		t.Fatalf("overlay opened at 6 s although the timer was reset at 4 s (docKey=%q)", p.docKey)
+	}
+	// 5 s after the reset: open
+	docFullFrame(p, r, &th, t0.Add(9*time.Second+time.Millisecond))
+	if p.docKey != docTestKey {
+		t.Fatalf("5 s after the reset docKey = %q, want %q", p.docKey, docTestKey)
+	}
+}
+
 // TestRealParamDocsCoverEditor loads the real doc/param-docs.md and
 // checks that every parameter key the editor can show has a doc entry.
 func TestRealParamDocsCoverEditor(t *testing.T) {

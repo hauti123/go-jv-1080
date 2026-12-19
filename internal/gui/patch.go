@@ -49,11 +49,12 @@ type patchEditor struct {
 	content [5][]section // section list per tab: 0 = common, 1-4 = tone 1-4
 
 	// parameter documentation (doc/param-docs.md), shown as an overlay on
-	// hover (5 s) or right-click on a parameter control; any click
-	// outside the overlay closes it
+	// hover (5 s, timer reset by knob value changes) or right-click on a
+	// parameter control; any click outside the overlay closes it
 	docs      map[string]string
 	hoverTags map[string]*hoverTag // item key -> event tag of its hover area
 	hover     map[string]time.Time // item key -> pointer enter time
+	now       time.Time            // time of the current frame, for hover-timer resets from OnChange callbacks
 	docKey    string               // key of the parameter whose doc overlay is open ("" = closed)
 	scrimTag  docTag               // full-area hit area behind the overlay
 	panelTag  docTag               // hit area of the overlay panel itself
@@ -283,6 +284,7 @@ func (p *patchEditor) addKnob(param jv1080.Param) {
 		k = widget.NewKnob(widget.KnobMinMax, title, key, param.Min, param.Max)
 	}
 	k.OnChange = func(v int) {
+		p.resetDocHover(key) // a value change resets the doc-overlay hover timer
 		p.send(key, v)
 		// mirror knob changes into the EQ curve widget (efxprm keys)
 		if p.eq != nil {
@@ -346,6 +348,7 @@ func (p *patchEditor) addEnvPointKnob(key, title string) {
 		k = widget.NewKnob(widget.KnobMinMax, title, key, param.Min, param.Max)
 	}
 	k.OnChange = func(v int) {
+		p.resetDocHover(key) // a value change resets the doc-overlay hover timer
 		p.send(key, v)
 		// mirror into the envelope widget bound to the same block
 		block := key[:strings.LastIndex(key, "/")]
@@ -650,6 +653,7 @@ func isWaveParam(block, name string) bool {
 // Layout renders the tab bar and the scrollable content of the selected
 // tab.
 func (p *patchEditor) Layout(gtx layout.Context, th *widget.Theme) layout.Dimensions {
+	p.now = gtx.Now
 	// drain the doc-overlay scrim first: a click outside the overlay
 	// closes it before anything else in this frame (a right-click on
 	// another parameter then re-opens the overlay for that parameter
@@ -673,7 +677,9 @@ func (p *patchEditor) Layout(gtx layout.Context, th *widget.Theme) layout.Dimens
 }
 
 // hoverDocDelay is how long a parameter control must be hovered before
-// its doc overlay opens.
+// its doc overlay opens. The timer restarts on every pointer move over
+// the control and on every knob value change (see resetDocHover), so the
+// overlay does not pop up over a control that is being edited.
 const hoverDocDelay = 5 * time.Second
 
 // needsFrame reports whether the screen needs continuous frames (e.g. for
@@ -694,6 +700,17 @@ func (p *patchEditor) drainScrim(gtx layout.Context) {
 			p.docKey = ""
 			clear(p.hover)
 		}
+	}
+}
+
+// resetDocHover restarts the doc-overlay hover timer of key (if the
+// pointer is currently over the control): changing a knob's value — by
+// dragging, scrolling or double-click — resets the timer, so the overlay
+// does not open while the knob is being turned (wheel scrolls produce no
+// pointer moves that would reset the timer otherwise).
+func (p *patchEditor) resetDocHover(key string) {
+	if _, ok := p.hover[key]; ok {
+		p.hover[key] = p.now
 	}
 }
 
@@ -917,6 +934,7 @@ func (p *patchEditor) layoutSection(gtx layout.Context, th *widget.Theme, sec se
 // the control starts the 5 s doc-overlay timer, a right-click opens the
 // doc overlay immediately.
 func (p *patchEditor) layoutItem(gtx layout.Context, th *widget.Theme, it item) layout.Dimensions {
+	p.now = gtx.Now // knob OnChange callbacks fire inside layoutItemBody and need the frame time
 	dims := p.layoutItemBody(gtx, th, it)
 	tag, ok := p.hoverTags[it.key]
 	if !ok {
