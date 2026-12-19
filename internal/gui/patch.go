@@ -40,9 +40,10 @@ type patchEditor struct {
 	toggles map[string]*widget.Toggle   // key -> on/off switch, e.g. "patch/temp/tone/1/switch"
 	dds     map[string]*widget.Dropdown // key -> dropdown, e.g. "patch/temp/common/efxtype"
 	envs    map[string]*widget.Envelope // block key -> envelope, e.g. "patch/temp/tone/1/pitch"
+	eq      *widget.Curve               // the STEREO-EQ curve widget of the EFX section
 	waves   map[int]*waveSel            // tone 1-4 -> wave group + wave number dropdowns
 	name    *widget.TextField
-	efxType int  // last known EFX type (wire value 0-39), drives the efxprm knob titles
+	efxType int  // last known EFX type (wire value 0-39), drives the efxprm knob titles and the EQ widget visibility
 	changed bool // the user changed the current patch since it was loaded
 
 	content [5][]section // section list per tab: 0 = common, 1-4 = tone 1-4
@@ -77,12 +78,14 @@ type waveSel struct {
 type itemKind int
 
 const (
-	itemKnob   itemKind = iota // a knob, looked up in knobs by key
-	itemToggle                 // an on/off switch, looked up in toggles by key
-	itemDD                     // a dropdown list, looked up in dds by key
-	itemWave                   // one line of a tone: SWITCH toggle + WAVE GRP + WAVE dropdowns (key = "patch/temp/tone/N")
-	itemEnv                    // an envelope editor, looked up in envs by block key
-	itemText                   // the patch name field (key = "patch/temp/common/name")
+	itemKnob     itemKind = iota // a knob, looked up in knobs by key
+	itemToggle                   // an on/off switch, looked up in toggles by key
+	itemDD                       // a dropdown list, looked up in dds by key
+	itemWave                     // one line of a tone: SWITCH toggle + WAVE GRP + WAVE dropdowns (key = "patch/temp/tone/N")
+	itemEnv                      // an envelope editor, looked up in envs by block key
+	itemText                     // the patch name field (key = "patch/temp/common/name")
+	itemEQ                       // the STEREO-EQ curve widget (key = eqKey), shown only for EFX type STEREO-EQ
+	itemEQKnobs                  // the one-line knob row below the curve widget (LOW, P1, P2, HIGH, LEVEL), same visibility
 )
 
 // item is one entry of a section: rows of consecutive knob items are
@@ -104,6 +107,72 @@ const nameKey = "patch/temp/common/name"
 
 // efxTypeKey is the parameter key of the patch EFX type (wire value 0-39).
 const efxTypeKey = "patch/temp/common/efxtype"
+
+// efxTypeStereoEQ is the wire value of the STEREO-EQ EFX type — the only
+// EFX type whose parameters form an EQ curve.
+const efxTypeStereoEQ = 0
+
+// eqKey is the pseudo parameter key of the EQ curve widget item in the
+// EFX section (the curve binds the efxprm keys itself).
+const eqKey = "patch/temp/common/eq"
+
+// eqPrmOrder is the knob order of the EQ line below the curve widget:
+// LOW, P1, P2, HIGH, then the output LEVEL.
+var eqPrmOrder = []string{
+	"efxprm1", "efxprm2", // LOW FREQ, LOW GAIN
+	"efxprm5", "efxprm6", "efxprm7", // P1 FREQ, P1 Q, P1 GAIN
+	"efxprm8", "efxprm9", "efxprm10", // P2 FREQ, P2 Q, P2 GAIN
+	"efxprm3", "efxprm4", // HI FREQ, HI GAIN
+	"efxprm11", // LEVEL
+}
+
+// efxPrmSet is the set of the 12 generic EFX parameter keys; their knobs
+// are hidden while the EQ knob line is shown (STEREO-EQ).
+var efxPrmSet = func() map[string]bool {
+	m := make(map[string]bool, 12)
+	for i := 1; i <= 12; i++ {
+		m[commonKey(fmt.Sprintf("efxprm%d", i))] = true
+	}
+	return m
+}()
+
+// eqCurvePoints returns the curve points of the STEREO-EQ EFX: the LOW
+// and HIGH shelf pairs and the P1/P2 peaking pairs (with Q). Each point's
+// x wire range is discrete (see the jv1080 EQ tables) and snaps to the
+// XTicks frequency positions on the logarithmic 200 Hz..8 kHz axis.
+func eqCurvePoints() []widget.CurvePoint {
+	return []widget.CurvePoint{
+		{Name: "LOW", XKey: commonKey("efxprm1"), YKey: commonKey("efxprm2"),
+			XMin: 0, XMax: len(jv1080.EQLowFreqs) - 1, XTicks: jv1080.EQLowFreqs[:]},
+		{Name: "P1", XKey: commonKey("efxprm5"), YKey: commonKey("efxprm7"), QKey: commonKey("efxprm6"),
+			XMin: 0, XMax: len(jv1080.EQPeakingFreqs) - 1, XTicks: jv1080.EQPeakingFreqs[:], QTicks: jv1080.EQQFactors[:]},
+		{Name: "P2", XKey: commonKey("efxprm8"), YKey: commonKey("efxprm10"), QKey: commonKey("efxprm9"),
+			XMin: 0, XMax: len(jv1080.EQPeakingFreqs) - 1, XTicks: jv1080.EQPeakingFreqs[:], QTicks: jv1080.EQQFactors[:]},
+		{Name: "HIGH", XKey: commonKey("efxprm3"), YKey: commonKey("efxprm4"),
+			XMin: 0, XMax: len(jv1080.EQHighFreqs) - 1, XTicks: jv1080.EQHighFreqs[:]},
+	}
+}
+
+// eqKnobSpec describes the discrete wire range and the display format of
+// one STEREO-EQ knob (gain knobs show dB, Q knobs the Q factor, freq knobs
+// the Hz value).
+type eqKnobSpec struct {
+	min, max int
+	format   func(v int) string
+}
+
+var eqKnobSpecs = map[string]eqKnobSpec{
+	commonKey("efxprm1"):  {0, len(jv1080.EQLowFreqs) - 1, func(v int) string { return jv1080.EQFreqName(jv1080.EQLowFreqs[:], v) }},
+	commonKey("efxprm2"):  {jv1080.EQGainWireMin, jv1080.EQGainWireMax, jv1080.EQGainDBString},
+	commonKey("efxprm3"):  {0, len(jv1080.EQHighFreqs) - 1, func(v int) string { return jv1080.EQFreqName(jv1080.EQHighFreqs[:], v) }},
+	commonKey("efxprm4"):  {jv1080.EQGainWireMin, jv1080.EQGainWireMax, jv1080.EQGainDBString},
+	commonKey("efxprm5"):  {0, len(jv1080.EQPeakingFreqs) - 1, func(v int) string { return jv1080.EQFreqName(jv1080.EQPeakingFreqs[:], v) }},
+	commonKey("efxprm6"):  {0, len(jv1080.EQQNames) - 1, jv1080.EQQName},
+	commonKey("efxprm7"):  {jv1080.EQGainWireMin, jv1080.EQGainWireMax, jv1080.EQGainDBString},
+	commonKey("efxprm8"):  {0, len(jv1080.EQPeakingFreqs) - 1, func(v int) string { return jv1080.EQFreqName(jv1080.EQPeakingFreqs[:], v) }},
+	commonKey("efxprm9"):  {0, len(jv1080.EQQNames) - 1, jv1080.EQQName},
+	commonKey("efxprm10"): {jv1080.EQGainWireMin, jv1080.EQGainWireMax, jv1080.EQGainDBString},
+}
 
 // newPatchEditor returns the patch edit screen with all widgets created
 // and wired to the send callback. docs maps parameter keys to their manual
@@ -127,6 +196,20 @@ func newPatchEditor(send func(key string, value any), docs map[string]string) *p
 	p.send = func(key string, value any) {
 		p.changed = true
 		send(key, value)
+	}
+	// the STEREO-EQ curve widget of the EFX section: dragging a point sends
+	// the changed efxprm and mirrors it into the bound knob; the x axis is
+	// the logarithmic 200 Hz..8 kHz frequency scale, y is the gain wire
+	// range 0-30 (-15..+15 dB, zero line at 15 = 0 dB)
+	p.eq = widget.NewCurve("EQ", eqCurvePoints(), 0, len(jv1080.EQPeakingFreqs)-1, 0, jv1080.EQGainWireMax)
+	p.eq.LogX = true
+	p.eq.DispMin, p.eq.DispMax = 200, 8000 // Hz
+	p.eq.QMin, p.eq.QMax = 0, len(jv1080.EQQFactors)-1
+	p.eq.OnChange = func(key string, value int) {
+		p.send(key, value)
+		if k, ok := p.knobs[key]; ok {
+			k.Set(value)
+		}
 	}
 	p.tabs = widget.NewTabs([]string{"COMMON", "TONE 1", "TONE 2", "TONE 3", "TONE 4"})
 	p.name = widget.NewTextField("NAME", nameKey, 12)
@@ -203,6 +286,10 @@ func (p *patchEditor) addKnob(param jv1080.Param) {
 	k.OnChange = func(v int) {
 		p.resetDocHover(key) // a value change resets the doc-overlay hover timer
 		p.send(key, v)
+		// mirror knob changes into the EQ curve widget (efxprm keys)
+		if p.eq != nil {
+			p.eq.SetByKey(key, v)
+		}
 	}
 	p.knobs[key] = k
 }
@@ -340,7 +427,9 @@ func (p *patchEditor) addEFXType() {
 }
 
 // applyEFXType relabels the 12 EFXPRM knobs with the parameter names of
-// the given EFX type (unused PRMs fall back to "PRM<n>").
+// the given EFX type (unused PRMs fall back to "PRM<n>") and sets their
+// value ranges and display formats: STEREO-EQ has discrete wire ranges
+// with displayed units (Hz, dB, Q), all other types use the raw 0-127.
 func (p *patchEditor) applyEFXType(t int) {
 	p.efxType = t
 	names := jv1080.EFXParamNames(t)
@@ -354,6 +443,14 @@ func (p *patchEditor) applyEFXType(t int) {
 			k.Title = n
 		} else {
 			k.Title = fmt.Sprintf("PRM%d", i)
+		}
+		k.Format = nil
+		k.SetRange(0, 127)
+		if t == efxTypeStereoEQ {
+			if spec, ok := eqKnobSpecs[key]; ok {
+				k.SetRange(spec.min, spec.max)
+				k.Format = spec.format
+			}
 		}
 	}
 }
@@ -391,8 +488,11 @@ func (p *patchEditor) buildCommon() {
 	for _, d := range defs {
 		var items []item
 		if d.title == "EFX" {
-			// the EFX section starts with the EFX type dropdown
+			// the EFX section starts with the EFX type dropdown, then
+			// (for STEREO-EQ only) the EQ curve widget and its knob line
 			items = append(items, item{kind: itemDD, key: efxTypeKey})
+			items = append(items, item{kind: itemEQ, key: eqKey})
+			items = append(items, item{kind: itemEQKnobs, key: eqKey})
 		}
 		for _, n := range d.names {
 			if n == "__name__" {
@@ -786,6 +886,9 @@ func (p *patchEditor) layoutSection(gtx layout.Context, th *widget.Theme, sec se
 		}))
 	}
 	for _, it := range sec.items {
+		if !p.showItem(it) {
+			continue // e.g. the EQ curve line while another EFX type is selected
+		}
 		if it.kind == itemKnob || it.kind == itemToggle {
 			if len(row) == perRow {
 				flush() // row full: wrap to a new line
@@ -886,6 +989,10 @@ func (p *patchEditor) layoutItemBody(gtx layout.Context, th *widget.Theme, it it
 		return p.name.Layout(gtx, th)
 	case itemEnv:
 		return p.envs[it.key].Layout(gtx, th)
+	case itemEQ:
+		return p.eq.Layout(gtx, th)
+	case itemEQKnobs:
+		return p.layoutEQKnobs(gtx, th)
 	case itemWave:
 		// one line: SWITCH toggle, WAVE GRP dropdown, WAVE dropdown
 		t, _ := strconv.Atoi(strings.TrimPrefix(it.key, "patch/temp/tone/"))
@@ -906,6 +1013,57 @@ func (p *patchEditor) layoutItemBody(gtx layout.Context, th *widget.Theme, it it
 		)
 	}
 	return layout.Dimensions{}
+}
+
+// showItem reports whether a section item is rendered for the current EFX
+// type: the EQ curve widget and its knob line only for STEREO-EQ, the
+// generic EFXPRM knobs for every other EFX type.
+func (p *patchEditor) showItem(it item) bool {
+	switch it.kind {
+	case itemEQ, itemEQKnobs:
+		return p.efxType == efxTypeStereoEQ
+	}
+	if it.kind == itemKnob || it.kind == itemToggle {
+		if efxPrmSet[it.key] {
+			return p.efxType != efxTypeStereoEQ
+		}
+	}
+	return true
+}
+
+// layoutEQKnobs lays out the STEREO-EQ knobs in one line below the curve
+// widget, in band order LOW, P1, P2, HIGH (then LEVEL), shrinking the
+// knobs so the whole line fits the available width.
+func (p *patchEditor) layoutEQKnobs(gtx layout.Context, th *widget.Theme) layout.Dimensions {
+	var knobs []*widget.Knob
+	for _, n := range eqPrmOrder {
+		if k, ok := p.knobs[commonKey(n)]; ok {
+			knobs = append(knobs, k)
+		}
+	}
+	n := len(knobs)
+	if n == 0 {
+		return layout.Dimensions{}
+	}
+	const gapDp = 12
+	availDp := float64(gtx.Constraints.Max.X) / float64(gtx.Metric.PxPerDp)
+	sizeDp := float64(widget.KnobDp)
+	if w := (availDp - float64(n-1)*gapDp) / float64(n); w < sizeDp {
+		sizeDp = w
+	}
+	if sizeDp < 28 { // keep the knobs usable even in a narrow window
+		sizeDp = 28
+	}
+	kids := make([]layout.FlexChild, n)
+	for i, k := range knobs {
+		k := k
+		kids[i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(gapDp)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return k.LayoutSize(gtx, th, int(sizeDp))
+			})
+		})
+	}
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceEnd}.Layout(gtx, kids...)
 }
 
 // dirty reports whether the user changed the current patch since it was
@@ -1008,7 +1166,12 @@ func (p *patchEditor) applyParam(key string, value any) {
 		}
 	}
 	if k, ok := p.knobs[key]; ok {
-		k.Set(asKnobValue(value))
+		v := asKnobValue(value)
+		k.Set(v)
+		// mirror device updates into the EQ curve widget (efxprm keys)
+		if p.eq != nil {
+			p.eq.SetByKey(key, v)
+		}
 		return
 	}
 	if key == nameKey {

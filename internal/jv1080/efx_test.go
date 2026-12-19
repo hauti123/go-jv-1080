@@ -46,3 +46,35 @@ func TestEFXParamNames(t *testing.T) {
 		t.Errorf("EFXParamNames(99) not clamped to type 39")
 	}
 }
+
+// TestStereoEQTables pins the STEREO-EQ discrete value tables and the
+// display helpers (gain dB, Q names, freq names).
+func TestStereoEQTables(t *testing.T) {
+	if len(EQLowFreqs) != 2 || EQLowFreqs[0] != 200 || EQLowFreqs[1] != 400 {
+		t.Errorf("EQLowFreqs = %v", EQLowFreqs)
+	}
+	if len(EQHighFreqs) != 2 || EQHighFreqs[0] != 4000 || EQHighFreqs[1] != 8000 {
+		t.Errorf("EQHighFreqs = %v", EQHighFreqs)
+	}
+	if len(EQPeakingFreqs) != 17 || EQPeakingFreqs[0] != 200 || EQPeakingFreqs[16] != 8000 {
+		t.Errorf("EQPeakingFreqs = %v", EQPeakingFreqs)
+	}
+	if len(EQQFactors) != 5 || EQQFactors[0] != 0.5 || EQQFactors[4] != 9.0 {
+		t.Errorf("EQQFactors = %v", EQQFactors)
+	}
+	if EQGainDB(0) != -15 || EQGainDB(15) != 0 || EQGainDB(30) != 15 {
+		t.Errorf("EQGainDB = %d/%d/%d, want -15/0/15", EQGainDB(0), EQGainDB(15), EQGainDB(30))
+	}
+	if EQGainDBString(18) != "+3" || EQGainDBString(15) != "0" || EQGainDBString(2) != "-13" {
+		t.Errorf("EQGainDBString = %q/%q/%q", EQGainDBString(18), EQGainDBString(15), EQGainDBString(2))
+	}
+	if EQQName(0) != "0.5" || EQQName(4) != "9.0" || EQQName(99) != "9.0" {
+		t.Errorf("EQQName = %q/%q/%q", EQQName(0), EQQName(4), EQQName(99))
+	}
+	if got := EQFreqName(EQPeakingFreqs[:], 8); got != "1250" {
+		t.Errorf("EQFreqName(P, 8) = %q, want 1250", got)
+	}
+	if got := EQFreqName(EQLowFreqs[:], 1); got != "400" {
+		t.Errorf("EQFreqName(LOW, 1) = %q, want 400", got)
+	}
+}
