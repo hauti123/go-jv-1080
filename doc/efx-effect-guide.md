@@ -1979,3 +1979,51 @@ Original             > Mix --> Ausgang
 - **(9)** TIME-CONTROL-DELAY: Der Wertebereich des Output Pan ist im Scan als „63R to 0 to L64" erkannt; laut Beschreibungstext („L64 is leftmost … 63R is rightmost") und Familientradition korrekt „L64 to 0 to 63R".
 
 **Verwendete Gegenquellen:** Roland-seitig verifizierte, parametergenaue Karte der 40 JV-EFX-Typen inkl. Wertebereichen und Steuerzielen (sigma/integral, „foreign-fx-map", gegen Rolands eigene XV/INTEGRA-Konvertierungen bestätigt), JV-1010-Editor-Quelltext (JVSYSEX, EfxAlgorithms — JV-1010 besitzt die identische EFX-Sektion) sowie das Inhaltsverzeichnis des Manuals (Identität von Effekt 17 als STEREO-DELAY).
+
+
+## EFXCTRL1/2 parameters per effect type
+
+This chapter describes which EFX parameters are controlled by the EFXCTRL1/2 parameters.
+
+|  # | Type                 | EFXCTRL1                  | EFXCTRL2                  |
+| -: | :------------------- | :------------------------ | :------------------------ |
+|  1 | STEREO-EQ            | Level                     | ---                       |
+|  2 | OVERDRIVE            | Drive                     | Pan                       |
+|  3 | DISTORTION           | Drive                     | Pan                       |
+|  4 | PHASER               | Manual                    | Rate                      |
+|  5 | SPECTRUM             | Pan                       | Level                     |
+|  6 | ENHANCER             | Sens                      | Mix                       |
+|  7 | AUTO-WAH             | Rate                      | Manual                    |
+|  8 | ROTARY               | Speed                     | Level                     |
+|  9 | COMPRESSOR           | Pan                       | Level                     |
+| 10 | LIMITER              | Pan                       | Level                     |
+| 11 | HEXA-CHORUS          | Rate                      | Balance                   |
+| 12 | TREMOLO-CHORUS       | TrmRate                   | Balance                   |
+| 13 | SPACE-D              | Rate                      | Balance                   |
+| 14 | STEREO-CHORUS        | Rate                      | Balance                   |
+| 15 | STEREO-FLANGER       | Rate                      | Fbk                       |
+| 16 | STEP-FLANGER         | StpRate                   | Fbk                       |
+| 17 | STEREO-DELAY         | Fbk                       | Balance                   |
+| 18 | MODULATION-DELAY     | Rate                      | Balance                   |
+| 19 | TRIPLE-TAP-DELAY     | Fbk                       | Balance                   |
+| 20 | QUADRUPLE-TAP-DELAY  | Fbk                       | Balance                   |
+| 21 | TIME-CONTROL-DELAY   | Delay                     | Fbk                       |
+| 22 | 2VOICE-PITCH-SHIFTER | CoarseA                   | CoarseB                   |
+| 23 | FBK-PITCH-SHIFTER    | Coarse                    | Fbk                       |
+| 24 | REVERB               | Time                      | Balance                   |
+| 25 | GATE-REVERB          | Balance                   | Level                     |
+| 26 | OVERDRIVE->CHORUS    | Pan                       | Balance                   |
+| 27 | OVERDRIVE->FLANGER   | Pan                       | Balance                   |
+| 28 | OVERDRIVE->DELAY     | Pan                       | Balance                   |
+| 29 | DISTORTION->CHORUS   | Pan                       | Balance                   |
+| 30 | DISTORTION->FLANGER  | Pan                       | Balance                   |
+| 31 | DISTORTION->DELAY    | Pan                       | Balance                   |
+| 32 | ENHANCER->CHORUS     | Sens                      | Balance                   |
+| 33 | ENHANCER->FLANGER    | Sens                      | Balance                   |
+| 34 | ENHANCER->DELAY      | Sens                      | Balance                   |
+| 35 | CHORUS->DELAY        | Cho Bal                   | Dly Bal                   |
+| 36 | FLANGER->DELAY       | Flg Bal                   | Dly Bal                   |
+| 37 | CHORUS->FLANGER      | Cho Bal                   | Flg Bal                   |
+| 38 | CHORUS/DELAY         | Cho Bal                   | Dly Bal                   |
+| 39 | FLANGER/DELAY        | Flg Bal                   | Dly Bal                   |
+| 40 | CHORUS/FLANGER       | Cho Bal                   | Flg Bal                   |
