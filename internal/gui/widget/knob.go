@@ -13,6 +13,7 @@ import (
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
+	"gioui.org/unit"
 
 	"go-jv-1080/internal/util"
 )
@@ -55,6 +56,10 @@ type Knob struct {
 
 	Min, Max int // value range in UI units (for KnobPan: -64..+63, 0 = C, -64 = L64; for KnobBipolar: signed)
 
+	// Format optionally renders the value readout (e.g. "+3" dB for a
+	// gain wire value, "0.5" for a Q wire value); nil = plain number.
+	Format func(v int) string
+
 	value int
 
 	dragging  bool
@@ -82,6 +87,10 @@ func NewKnob(style KnobStyle, title, key string, min, max int) *Knob {
 
 // Value returns the current value.
 func (k *Knob) Value() int { return k.value }
+
+// Display returns the value as rendered in the LED readout (Format applied,
+// or the plain value).
+func (k *Knob) Display() string { return k.formatValue() }
 
 // Set sets the value programmatically (clamped to the range). It does not
 // call OnChange; callers that apply the value to a device should do so
@@ -135,6 +144,9 @@ func angleOf(min, max, v int) float64 {
 // value is stored in UI units: signed for bipolar, -63..+63 for pan
 // (0 = C), plain for min-max.
 func (k *Knob) formatValue() string {
+	if k.Format != nil {
+		return k.Format(k.value)
+	}
 	switch k.Style {
 	case KnobBipolar:
 		if k.value >= 0 {
@@ -172,7 +184,16 @@ const titleDp = 10
 
 // Layout lays out the knob and handles its input.
 func (k *Knob) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
+	return k.LayoutSize(gtx, th, 0)
+}
+
+// LayoutSize lays out the knob at the given size in dp (0 = the default
+// KnobDp) and handles its input; used to fit several knobs into one row.
+func (k *Knob) LayoutSize(gtx layout.Context, th *Theme, sizeDp int) layout.Dimensions {
 	size := gtx.Dp(knobDp)
+	if sizeDp > 0 {
+		size = gtx.Dp(unit.Dp(sizeDp))
+	}
 	if max := gtx.Constraints.Max.X; size > max && max > 0 {
 		size = max
 	}

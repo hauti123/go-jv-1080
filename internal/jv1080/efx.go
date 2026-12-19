@@ -1,5 +1,83 @@
 package jv1080
 
+import (
+	"fmt"
+	"strconv"
+)
+
+// STEREO-EQ (EFX type 0, wire value 0) parameter value tables. The EFX
+// parameter bytes are 0-127 on the wire, but the STEREO-EQ uses only the
+// following discrete ranges (confirmed against the device display):
+//
+//   - Low Freq:  wire 0-1   -> 200, 400 Hz
+//   - High Freq: wire 0-1   -> 4000, 8000 Hz
+//   - P1/P2 Freq: wire 0-16 -> 200 .. 8000 Hz (see EQPeakingFreqs)
+//   - P1/P2 Q:   wire 0-4   -> 0.5, 1.0, 2.0, 4.0, 9.0
+//   - gains (Low/High/P1/P2 Gain): wire 0-30 -> -15 .. +15 dB, 15 = 0 dB
+var (
+	// EQLowFreqs are the Low Freq display values (Hz) for wire values 0-1.
+	EQLowFreqs = [2]float64{200, 400}
+	// EQHighFreqs are the High Freq display values (Hz) for wire values 0-1.
+	EQHighFreqs = [2]float64{4000, 8000}
+	// EQPeakingFreqs are the P1/P2 Freq display values (Hz) for wire 0-16.
+	EQPeakingFreqs = [17]float64{200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000}
+	// EQQFactors are the P1/P2 Q factors for wire values 0-4.
+	EQQFactors = [5]float64{0.5, 1.0, 2.0, 4.0, 9.0}
+	// EQQNames are the Q display names for wire values 0-4.
+	EQQNames = [5]string{"0.5", "1.0", "2.0", "4.0", "9.0"}
+)
+
+// STEREO-EQ gain wire range: 0-30 maps to -15..+15 dB with 15 = 0 dB.
+const (
+	EQGainWireMin = 0
+	EQGainWireMax = 30
+	EQGainZero    = 15 // wire value of 0 dB
+)
+
+// EQGainDB converts a STEREO-EQ gain wire value (0-30) to dB (-15..+15).
+func EQGainDB(wire int) int {
+	if wire < EQGainWireMin {
+		wire = EQGainWireMin
+	}
+	if wire > EQGainWireMax {
+		wire = EQGainWireMax
+	}
+	return wire - EQGainZero
+}
+
+// EQGainDBString renders a gain wire value as a signed dB string ("+3",
+// "0", "-15").
+func EQGainDBString(wire int) string {
+	db := EQGainDB(wire)
+	if db == 0 {
+		return "0"
+	}
+	return fmt.Sprintf("%+d", db)
+}
+
+// EQQName returns the Q display name for a wire value (0-4).
+func EQQName(wire int) string {
+	if wire < 0 {
+		wire = 0
+	}
+	if wire >= len(EQQNames) {
+		wire = len(EQQNames) - 1
+	}
+	return EQQNames[wire]
+}
+
+// EQFreqName returns the frequency display name (Hz, no unit) for a wire
+// value indexing into freqs (e.g. EQPeakingFreqs).
+func EQFreqName(freqs []float64, wire int) string {
+	if wire < 0 {
+		wire = 0
+	}
+	if wire >= len(freqs) {
+		wire = len(freqs) - 1
+	}
+	return strconv.FormatFloat(freqs[wire], 'g', -1, 64)
+}
+
 // EFX effect type names of the JV-1080, transcribed from the owner's
 // manual (JV-1080_OM.pdf), Chapter 5 "Multi-Effector EFX" effect type
 // list (p. 83): the manual numbers the types 1-40, the wire value
