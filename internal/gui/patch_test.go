@@ -41,6 +41,9 @@ func covered(p *patchEditor, key string) bool {
 	if _, ok := p.dds[key]; ok {
 		return true
 	}
+	if _, ok := p.switches[key]; ok {
+		return true
+	}
 	if key == nameKey {
 		return true
 	}
@@ -266,6 +269,131 @@ func TestPatchEditorAllSwitchParamsAreToggles(t *testing.T) {
 						t.Errorf("section %q references itemToggle %q with no toggle", sec.title, it.key)
 					}
 				}
+			}
+		}
+	}
+}
+
+func TestControlSwitchLabels(t *testing.T) {
+	p, _ := newTestEditor()
+	want := map[string]struct{ title, on, off string }{
+		"patch/temp/common/assign":     {"KEY ASSIGN", "SOLO", "POLY"},
+		"patch/temp/common/legato":     {"LEGATO", "ON", "OFF"},
+		"patch/temp/common/portamento": {"PORTA SW", "ON", "OFF"},
+		"patch/temp/common/portmode":   {"PORTA MODE", "LEGATO", "NORMAL"},
+		"patch/temp/common/porttype":   {"PORTA TYPE", "TIME", "RATE"},
+		"patch/temp/common/portstart":  {"PORTA START", "NOTE", "PITCH"},
+	}
+	for key, w := range want {
+		tg, ok := p.toggles[key]
+		if !ok {
+			t.Errorf("no toggle for %q", key)
+			continue
+		}
+		if tg.Title != w.title || tg.OnLabel != w.on || tg.OffLabel != w.off {
+			t.Errorf("toggle %q: title=%q on=%q off=%q, want %q/%q/%q",
+				key, tg.Title, tg.OnLabel, tg.OffLabel, w.title, w.on, w.off)
+		}
+	}
+	// switches outside the CONTROL section keep the default ON/OFF labels
+	tg := p.toggles["patch/temp/tone/1/switch"]
+	if tg.OnLabel != "" || tg.OffLabel != "" {
+		t.Errorf("tone switch labels = %q/%q, want empty (default ON/OFF)", tg.OnLabel, tg.OffLabel)
+	}
+}
+
+func TestControlSourceDropdownsAndHoldSwitches(t *testing.T) {
+	p, out := newTestEditor()
+	// ctrl2src/ctrl3src are dropdowns with the 16 patch control sources (*P)
+	for _, key := range []string{"patch/temp/common/ctrl2src", "patch/temp/common/ctrl3src"} {
+		if _, ok := p.knobs[key]; ok {
+			t.Errorf("%q is still a knob, want a dropdown", key)
+		}
+		dd, ok := p.dds[key]
+		if !ok {
+			t.Errorf("no dropdown for %q", key)
+			continue
+		}
+		if len(dd.Options) != 16 || dd.Options[0] != "OFF" || dd.Options[15] != "PLAYMATE" {
+			t.Errorf("%q options = %v", key, dd.Options)
+		}
+		dd.OnChange(9) // BENDER
+		last := (*out)[len(*out)-1]
+		if last.key != key || last.value != 9 {
+			t.Errorf("send = %v, want last entry [%s 9]", *out, key)
+		}
+		p.applyParam(key, 3) // MODULATION
+		if dd.Value() != 3 {
+			t.Errorf("%q value after applyParam = %d, want 3", key, dd.Value())
+		}
+	}
+	// efxhold/ctrl1-3hold are 3-position switch knobs with OFF/HOLD/PEAK
+	for _, key := range []string{
+		"patch/temp/common/efxhold",
+		"patch/temp/common/ctrl1hold",
+		"patch/temp/common/ctrl2hold",
+		"patch/temp/common/ctrl3hold",
+	} {
+		if _, ok := p.knobs[key]; ok {
+			t.Errorf("%q is still a knob, want a switch knob", key)
+		}
+		sw, ok := p.switches[key]
+		if !ok {
+			t.Errorf("no switch knob for %q", key)
+			continue
+		}
+		if sw.Positions() != 3 || sw.Labels[0] != "OFF" || sw.Labels[1] != "HOLD" || sw.Labels[2] != "PEAK" {
+			t.Errorf("%q labels = %v, want [OFF HOLD PEAK]", key, sw.Labels)
+		}
+		sw.OnChange(2) // PEAK
+		last := (*out)[len(*out)-1]
+		if last.key != key || last.value != 2 {
+			t.Errorf("send = %v, want last entry [%s 2]", *out, key)
+		}
+		p.applyParam(key, 1) // HOLD
+		if sw.Value() != 1 {
+			t.Errorf("%q value after applyParam = %d, want 1", key, sw.Value())
+		}
+	}
+	// the CONTROL section layout: the hold/peak switches on their own line
+	// above the line with the two control source dropdowns
+	var ctrl section
+	for _, sec := range p.content[0] {
+		if sec.title == "CONTROL" {
+			ctrl = sec
+		}
+	}
+	var switchRow, ddPair *item
+	for i, it := range ctrl.items {
+		switch it.kind {
+		case itemSwitchRow:
+			switchRow = &ctrl.items[i]
+		case itemDDPair:
+			ddPair = &ctrl.items[i]
+		}
+	}
+	if switchRow == nil || ddPair == nil {
+		t.Fatalf("CONTROL section missing switch row or dd pair: %+v", ctrl.items)
+	}
+	if ddPair == nil || len(ddPair.keys) != 2 || ddPair.keys[0] != "patch/temp/common/ctrl2src" || ddPair.keys[1] != "patch/temp/common/ctrl3src" {
+		t.Errorf("dd pair keys = %v", ddPair.keys)
+	}
+	wantHolds := []string{"patch/temp/common/efxhold", "patch/temp/common/ctrl1hold", "patch/temp/common/ctrl2hold", "patch/temp/common/ctrl3hold"}
+	if len(switchRow.keys) != len(wantHolds) {
+		t.Errorf("switch row keys = %v", switchRow.keys)
+	} else {
+		for i, k := range wantHolds {
+			if switchRow.keys[i] != k {
+				t.Errorf("switch row keys = %v, want %v", switchRow.keys, wantHolds)
+				break
+			}
+		}
+	}
+	// the hold line comes before the source dropdown line
+	for i, it := range ctrl.items {
+		if it.kind == itemDDPair {
+			if i == 0 || ctrl.items[i-1].kind != itemSwitchRow {
+				t.Errorf("item before dd pair = %v, want the switch row", ctrl.items[i-1].kind)
 			}
 		}
 	}

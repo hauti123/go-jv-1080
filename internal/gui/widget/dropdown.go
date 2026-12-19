@@ -5,6 +5,7 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/io/event"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -16,11 +17,15 @@ import (
 // Dropdown is a custom-drawn drop-down list in the MK-II style of the
 // other widgets: a box showing the current entry (dot-matrix text) that
 // opens on click; while open, a scrollable list of all entries is drawn
-// as an overlay below the box (deferred to the end of the frame, so it
-// paints on top of the following widgets without moving them). Clicking
-// an entry selects it and closes the list; clicking anywhere outside the
-// open list closes it too, keeping the currently selected value. The
-// mandatory Title is written below the box, left-aligned.
+// as an overlay (deferred to the end of the frame, so it paints on top of
+// the following widgets without moving them). The list opens below the
+// box, or above it when there is not enough space below (see ViewH/TopY)
+// and its height is capped so it is never cut off at the window edge.
+// Clicking an entry selects it and closes the list; clicking anywhere
+// outside the open list closes it too, keeping the currently selected
+// value. While open, the cursor up/down keys move the
+// selection bar (Return/Space select it, Escape closes). The mandatory
+// Title is written below the box, left-aligned.
 //
 // A Dropdown is bound to a device parameter through Key, a path-like
 // string resolved solely by the device layer (e.g. the wave number
@@ -31,11 +36,25 @@ type Dropdown struct {
 	Key     string   // device parameter key this dropdown is bound to
 	Options []string // entries of the list
 
-	value int  // selected index
-	open  bool // list is open
+	value      int  // selected index
+	open       bool // list is open
+	up         bool // open towards the top (not enough space below)
+	openLH     int  // list height chosen when the list was opened
+	hover      int  // selection bar index while the list is open
+	hoverMoved bool // hover changed since the last frame (bar needs to be kept visible)
 	list  layout.List
 	tags  []ddTag // tags[0] = button, tags[i+1] = option i
 	scrim ddTag  // full-area hit area while open: a press outside the list closes it
+	keyTag ddTag // keyboard focus tag while open (arrow keys / Return / Escape)
+	focused bool // keyTag currently holds the keyboard focus
+
+	// ViewH is the height in px of the area the open list overlay must fit
+	// into (the window), and TopY is the y position of the box top in the
+	// same coordinate space. When ViewH > 0 and there is not enough space
+	// below the box, the list opens towards the top. ViewH == 0 disables
+	// the check (always open downwards).
+	ViewH int
+	TopY  int
 
 	// OnChange is called with the new index whenever the user selects an
 	// entry. It is not called for programmatic Set calls.
@@ -51,6 +70,10 @@ const (
 	ddRowDp    = 16  // height of one list row
 	ddListDp   = 168 // max height of the open list
 )
+
+// DropdownWidthDp is the nominal width of the dropdown box, exported so
+// the app layer can place several dropdowns side by side at full width.
+const DropdownWidthDp = ddWidthDp
 
 // NewDropdown returns a dropdown with the given title, device parameter
 // key and options, initially closed with the first entry selected.
@@ -93,6 +116,48 @@ func (d *Dropdown) choose(i int) {
 	}
 }
 
+// openGeometry decides the direction and height of the open list: towards
+// the top when there is not enough space below the box (ViewH/TopY), with
+// the height capped to the available space so the list is never cut off at
+// the window edge.
+func (d *Dropdown) openGeometry(gtx layout.Context, boxTotal int) (up bool, lh int) {
+	lh = gtx.Dp(ddListDp)
+	if d.ViewH > 0 {
+		spaceBelow := d.ViewH - d.TopY - boxTotal
+		needed := lh
+		if rows := len(d.Options) * gtx.Dp(ddRowDp); rows < needed {
+			needed = rows
+		}
+		if spaceBelow < needed && d.TopY > spaceBelow {
+			up = true
+		}
+		if up {
+			if lh > d.TopY {
+				lh = d.TopY
+			}
+		} else if spaceBelow > 0 && lh > spaceBelow {
+			lh = spaceBelow
+		}
+	} else if rem := gtx.Constraints.Max.Y - boxTotal; rem > 0 && lh > rem {
+		lh = rem
+	}
+	if lh < gtx.Dp(ddRowDp) {
+		lh = gtx.Dp(ddRowDp) // always show at least one row
+	}
+	return up, lh
+}
+
+// moveHover moves the selection bar of the open list by delta entries,
+// clamped to the option range. The list position is adjusted separately
+// in Layout so the bar always stays visible.
+func (d *Dropdown) moveHover(delta int) {
+	if len(d.Options) == 0 {
+		return
+	}
+	d.hover = util.Clamp(d.hover+delta, 0, len(d.Options)-1)
+	d.hoverMoved = true
+}
+
 // Layout lays out the dropdown box (and the open list below it) and
 // handles its input.
 func (d *Dropdown) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
@@ -102,6 +167,28 @@ func (d *Dropdown) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	}
 	bh := gtx.Dp(ddButtonDp)
 	boxTotal := bh + gtx.Dp(titleDp) // box + title row
+
+	// key tag: an event.Op reference (it shares the box's hit area,
+	// registered before the button tag so the button stays on top for
+	// pointer events) plus a drained key.FocusFilter, which makes the tag
+	// focusable at all. It receives key events while the list is open.
+	boxClip := clip.Rect{Max: image.Pt(w, bh)}.Push(gtx.Ops)
+	event.Op(gtx.Ops, &d.keyTag)
+	boxClip.Pop()
+	for {
+		ev, ok := gtx.Event(key.FocusFilter{Target: &d.keyTag})
+		if !ok {
+			break
+		}
+		if fe, ok := ev.(key.FocusEvent); ok {
+			if fe.Focus {
+				d.focused = true
+			} else if d.focused {
+				d.focused = false
+				d.open = false // focus lost (e.g. click on another control): close
+			}
+		}
+	}
 
 	// button hit area + events
 	cs := clip.Rect{Max: image.Pt(w, bh)}.Push(gtx.Ops)
@@ -114,6 +201,34 @@ func (d *Dropdown) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 		}
 		if e, ok := ev.(pointer.Event); ok && e.Kind == pointer.Press && e.Buttons == pointer.ButtonPrimary {
 			d.open = !d.open
+			if d.open {
+				d.hover = d.value
+				// snapshot direction and height once, so the open
+				// list does not resize or flip while open
+				d.up, d.openLH = d.openGeometry(gtx, boxTotal)
+			}
+		}
+	}
+	if d.open {
+		for {
+			ev, ok := gtx.Event(key.Filter{Focus: &d.keyTag})
+			if !ok {
+				break
+			}
+			e, ok := ev.(key.Event)
+			if !ok || e.State != key.Press {
+				continue
+			}
+			switch e.Name {
+			case key.NameUpArrow:
+				d.moveHover(-1)
+			case key.NameDownArrow:
+				d.moveHover(1)
+			case key.NameReturn, key.NameEnter, key.NameSpace:
+				d.choose(d.hover)
+			case key.NameEscape:
+				d.open = false
+			}
 		}
 	}
 	// while open, the scrim catches any press outside the list and closes
@@ -157,9 +272,36 @@ func (d *Dropdown) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	// change this widget's dimensions, so the rest of the layout (e.g. the
 	// wave row) does not move when the list opens.
 	if d.open && len(d.Options) > 0 {
-		lh := gtx.Dp(ddListDp)
-		if rem := gtx.Constraints.Max.Y - boxTotal; rem > 0 && lh > rem {
-			lh = rem
+		// use the geometry snapshotted when the list was opened; when
+		// there is none (e.g. opened programmatically), compute it now
+		lh := d.openLH
+		if lh <= 0 {
+			d.up, lh = d.openGeometry(gtx, boxTotal)
+		}
+		// when the bar was moved by the cursor keys, snap the list so the
+		// bar is inside the visible part (computed deterministically from
+		// hover, never via ScrollTo which lets the list request phantom
+		// children past the last row and flicker at the ends). Otherwise
+		// leave the position alone so the wheel scrolls the list normally.
+		if d.hoverMoved {
+			d.hoverMoved = false
+			rowH := gtx.Dp(ddRowDp)
+			vis := lh / rowH
+			if vis < 1 {
+				vis = 1
+			}
+			maxFirst := len(d.Options) - vis
+			if maxFirst < 0 {
+				maxFirst = 0
+			}
+			first := d.hover - vis + 1
+			if first < 0 {
+				first = 0
+			}
+			if first > maxFirst {
+				first = maxFirst
+			}
+			d.list.Position = layout.Position{First: first, Offset: 0, BeforeEnd: true}
 		}
 		// scrim: a full-area hit area, deferred below the list but above
 		// all other widgets; any press on it closes the dropdown
@@ -168,9 +310,14 @@ func (d *Dropdown) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 		event.Op(gtx.Ops, &d.scrim)
 		cs.Pop()
 		op.Defer(gtx.Ops, m.Stop())
-		// the list itself, deferred on top of the scrim
+		// the list itself, deferred on top of the scrim: below the box
+		// (default) or above it when opening towards the top
 		m = op.Record(gtx.Ops)
-		Offset(gtx, 0, boxTotal, func() {
+		oy := boxTotal
+		if d.up {
+			oy = -lh // open towards the top: list bottom touches the box top
+		}
+		Offset(gtx, 0, oy, func() {
 			cs := clip.Rect{Max: image.Pt(w, lh)}.Push(gtx.Ops)
 			child := gtx
 			child.Constraints.Min = image.Point{}
@@ -182,17 +329,37 @@ func (d *Dropdown) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 		})
 		op.Defer(gtx.Ops, m.Stop())
 	}
+	// take/release the keyboard focus only after all pending input events
+	// have been drained: executing a command before that would defer their
+	// delivery to the next frame
+	if d.open && !d.focused {
+		gtx.Execute(key.FocusCmd{Tag: &d.keyTag})
+		d.focused = true
+	} else if !d.open && d.focused {
+		gtx.Execute(key.FocusCmd{})
+		d.focused = false
+	}
 	return layout.Dimensions{Size: image.Pt(w, boxTotal)}
 }
 
 // layoutRow lays out one option row of the open list: hit area, events,
-// background and entry text.
+// background and entry text. The selection bar (d.hover, moved by mouse
+// wheel and cursor keys) is drawn as a lit bar; the current value gets a
+// dimmer highlight.
 func (d *Dropdown) layoutRow(gtx layout.Context, th *Theme, w, i int) layout.Dimensions {
 	rh := gtx.Dp(ddRowDp)
+	// the list may request one extra invisible child at each end (e.g. after
+	// ScrollTo near the end); render it empty instead of indexing tags out
+	// of range
+	if i < 0 || i >= len(d.Options) || i+1 >= len(d.tags) {
+		return layout.Dimensions{Size: image.Pt(w, rh)}
+	}
 	cs := clip.Rect{Max: image.Pt(w, rh)}.Push(gtx.Ops)
 	event.Op(gtx.Ops, &d.tags[i+1])
 	cs.Pop()
 	for {
+		// presses only: while the list is open the scrim above covers the
+		// rows and owns the wheel (moves the selection bar)
 		ev, ok := gtx.Event(pointer.Filter{Target: &d.tags[i+1], Kinds: pointer.Press})
 		if !ok {
 			break
@@ -201,11 +368,11 @@ func (d *Dropdown) layoutRow(gtx layout.Context, th *Theme, w, i int) layout.Dim
 			d.choose(i)
 		}
 	}
-	// row background: the selected entry is highlighted
-	if i == d.value {
-		sel := rgb(ledLit)
-		sel.A = 40
-		fillRect(gtx, 0, 0, float32(w), float32(rh), sel)
+	// row background: the selection bar is fully lit; it is the only
+	// indicator while the list is open (the current value is shown in the
+	// box, a second bar on the value row would look like two selections)
+	if i == d.hover {
+		fillRect(gtx, 0, 0, float32(w), float32(rh), rgb(ledLit))
 	} else {
 		fillRect(gtx, 0, 0, float32(w), float32(rh), rgb(0x101210))
 	}
@@ -213,7 +380,15 @@ func (d *Dropdown) layoutRow(gtx layout.Context, th *Theme, w, i int) layout.Dim
 	opt := d.Options[i]
 	cell := fitCell(gtx, opt, w-12)
 	osz := PixelTextSize(opt, cell)
-	Offset(gtx, 6, (rh-osz.Y)/2, func() { DrawPixelText(gtx, opt, cell) })
+	if i == d.hover {
+		// selection bar: dark glyphs on the lit bar (inverted LED), so the
+		// text stays readable instead of merging into the green fill
+		Offset(gtx, 6, (rh-osz.Y)/2, func() {
+			DrawPixelTextColor(gtx, opt, cell, rgb(0x101210), rgb(ledLit))
+		})
+	} else {
+		Offset(gtx, 6, (rh-osz.Y)/2, func() { DrawPixelText(gtx, opt, cell) })
+	}
 	return layout.Dimensions{Size: image.Pt(w, rh)}
 }
 
