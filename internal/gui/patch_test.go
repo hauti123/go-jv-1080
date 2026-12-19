@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"fmt"
 	"image"
 	"math"
 	"strings"
@@ -429,11 +430,45 @@ func TestPatchEditorEFXTypeDropdown(t *testing.T) {
 	if len(*out) != 1 || (*out)[0].key != efxTypeKey || (*out)[0].value != 2 {
 		t.Errorf("send = %v, want [%s 2]", *out, efxTypeKey)
 	}
-	if got := p.knobs["patch/temp/common/efxprm1"].Title; got != "DRIVE" {
-		t.Errorf("efxprm1 title after type 2 = %q, want DRIVE", got)
+	// DRIVE is EFX-Control-Source assignable, so the title carries the
+	// manual's asterisk
+	if got := p.knobs["patch/temp/common/efxprm1"].Title; got != "*DRIVE" {
+		t.Errorf("efxprm1 title after type 2 = %q, want *DRIVE", got)
 	}
+	// unused PRM slots keep a fallback title but are hidden by showItem
 	if got := p.knobs["patch/temp/common/efxprm7"].Title; got != "PRM7" {
 		t.Errorf("efxprm7 title after type 2 = %q, want PRM7 (unused)", got)
+	}
+	if p.showItem(item{kind: itemKnob, key: commonKey("efxprm7")}) {
+		t.Error("unused PRM7 knob of DISTORTION should be hidden")
+	}
+	// used PRM knobs get the type's ranges/formats: PRM5 = AMP TYPE enum 0..3
+	amp := p.knobs["patch/temp/common/efxprm5"]
+	if amp.Min != 0 || amp.Max != 3 {
+		t.Errorf("AMP TYPE knob range = %d..%d, want 0..3", amp.Min, amp.Max)
+	}
+	amp.Set(2)
+	if got := amp.Display(); got != "2-STACK" {
+		t.Errorf("AMP TYPE display at 2 = %q, want 2-STACK", got)
+	}
+	// PRM6 = *PAN: pan knob style with signed UI range
+	pan := p.knobs["patch/temp/common/efxprm6"]
+	if pan.Style != widget.KnobPan || pan.Min != -64 || pan.Max != 63 || pan.Title != "*PAN" {
+		t.Errorf("PAN knob = style %v range %d..%d title %q, want KnobPan -64..63 *PAN", pan.Style, pan.Min, pan.Max, pan.Title)
+	}
+	pan.Set(-64)
+	if got := pan.Display(); got != "L64" {
+		t.Errorf("PAN display at -64 = %q, want L64", got)
+	}
+	// pan knob sends the wire byte (UI+64), not the signed UI value
+	pan.OnChange(-64)
+	if len(*out) != 2 || (*out)[1].key != commonKey("efxprm6") || (*out)[1].value != 0 {
+		t.Errorf("send after pan OnChange(-64) = %v, want [%s 0] (wire L64)", *out, commonKey("efxprm6"))
+	}
+	// device-originated wire value maps back to the signed UI value
+	p.applyParam(commonKey("efxprm6"), 127) // wire R63
+	if got := p.knobs[commonKey("efxprm6")].Value(); got != 63 {
+		t.Errorf("PAN knob after applyParam(127) = %d, want 63 (R63)", got)
 	}
 	// device-originated efxtype update drives dropdown + labels
 	p.applyParam(efxTypeKey, 24) // GATE-REVERB
@@ -447,6 +482,303 @@ func TestPatchEditorEFXTypeDropdown(t *testing.T) {
 	p.applyParam("patch/temp/common/efxprm3", 99)
 	if got := p.knobs["patch/temp/common/efxprm3"].Value(); got != 99 {
 		t.Errorf("efxprm3 knob = %d, want 99", got)
+	}
+}
+
+// TestPatchEditorEFXCtrlSrcDropdowns pins the EFX Control Source 1/2
+// parameters as dropdowns with the 11 source names (wire = option index).
+func TestPatchEditorEFXCtrlSrcDropdowns(t *testing.T) {
+	p, out := newTestEditor()
+	for _, key := range []string{commonKey("efxctrl1src"), commonKey("efxctrl2src")} {
+		if _, ok := p.knobs[key]; ok {
+			t.Errorf("%q should not be a knob", key)
+		}
+		dd, ok := p.dds[key]
+		if !ok {
+			t.Fatalf("no dropdown for %q", key)
+		}
+		if len(dd.Options) != len(jv1080.EFXCtrlSourceNames) {
+			t.Errorf("%s options = %d, want %d", key, len(dd.Options), len(jv1080.EFXCtrlSourceNames))
+		}
+		if dd.Options[0] != "OFF" || dd.Options[10] != "AFTERTOUCH" {
+			t.Errorf("%s options = %q..%q, want OFF..AFTERTOUCH", key, dd.Options[0], dd.Options[10])
+		}
+		// the EFX section's shared line (second line) carries them
+		found := false
+		for _, sec := range p.content[0] {
+			if sec.title != "EFX" {
+				continue
+			}
+			for _, it := range sec.items {
+				if it.kind == itemEFXShared {
+					found = true
+				}
+			}
+		}
+		if !found {
+			t.Error("EFX section has no shared-params line item")
+		}
+		if dd.WidthDp <= 0 {
+			t.Errorf("%s dropdown WidthDp = %d, want compact override for the one-line row", key, dd.WidthDp)
+		}
+		// selecting an option sends the wire value (index); the dropdown
+		// value itself is set by its own choose() during layout, device
+		// updates set it via applyParam
+		dd.OnChange(8) // EXPRESSION
+		p.applyParam(key, 3)
+		if dd.Value() != 3 {
+			t.Errorf("%s dropdown value after applyParam(3) = %d, want 3 (MODULATION)", key, dd.Value())
+		}
+	}
+	if len(*out) != 2 || (*out)[0].value != 8 || (*out)[1].value != 8 {
+		t.Errorf("sends = %v, want two CTRL SRC sends of 8", *out)
+	}
+	// the depth knobs are renamed CTRL1/2 DEPTH (not EFXCTRL1DEPTH)
+	if got := p.knobs[commonKey("efxctrl1depth")].Title; got != "CTRL1 DEPTH" {
+		t.Errorf("efxctrl1depth title = %q, want CTRL1 DEPTH", got)
+	}
+	if got := p.knobs[commonKey("efxctrl2depth")].Title; got != "CTRL2 DEPTH" {
+		t.Errorf("efxctrl2depth title = %q, want CTRL2 DEPTH", got)
+	}
+}
+
+// TestPatchEditorSpectrumEQ pins the SPECTRUM EFX (type 4): the curve
+// widget shows one fixed-frequency point per band (PRM1-8 = band gains,
+// x locked to the band frequency, only y moves), the band knobs are
+// labeled with the band frequency instead of BANDx, and the PRM line is
+// still shown.
+func TestPatchEditorSpectrumEQ(t *testing.T) {
+	p, out := newTestEditor()
+	p.applyEFXType(efxTypeSpectrum)
+	if !p.showItem(item{kind: itemEQ, key: eqKey}) {
+		t.Error("SPECTRUM: curve widget should be shown")
+	}
+	if p.showItem(item{kind: itemEQKnobs, key: eqKey}) {
+		t.Error("SPECTRUM: the STEREO-EQ knob line should be hidden")
+	}
+	if !p.showItem(item{kind: itemEFXPrms, key: efxPrmLineKey}) {
+		t.Error("SPECTRUM: the PRM line should be shown")
+	}
+	// 8 fixed-x points bound to efxprm1..8 at the band frequencies
+	if len(p.eqSpec.Points) != 8 {
+		t.Fatalf("eqSpec points = %d, want 8", len(p.eqSpec.Points))
+	}
+	for i, pt := range p.eqSpec.Points {
+		if !pt.FixedX || pt.XKey != "" {
+			t.Errorf("point %d = %+v, want FixedX with empty XKey", i, pt)
+		}
+		if pt.YKey != commonKey(fmt.Sprintf("efxprm%d", i+1)) {
+			t.Errorf("point %d YKey = %q, want efxprm%d", i, pt.YKey, i+1)
+		}
+		if pt.XDisp != jv1080.SpectrumBandFreqs[i] {
+			t.Errorf("point %d XDisp = %v, want %v", i, pt.XDisp, jv1080.SpectrumBandFreqs[i])
+		}
+	}
+	// band knob titles are the band frequencies
+	if got := p.knobs[commonKey("efxprm1")].Title; got != "250" {
+		t.Errorf("efxprm1 title = %q, want 250", got)
+	}
+	if got := p.knobs[commonKey("efxprm8")].Title; got != "8000" {
+		t.Errorf("efxprm8 title = %q, want 8000", got)
+	}
+	// band gains keep the dB range/format
+	gk := p.knobs[commonKey("efxprm3")]
+	if gk.Min != 0 || gk.Max != 30 {
+		t.Errorf("band gain knob range = %d..%d, want 0..30", gk.Min, gk.Max)
+	}
+	gk.Set(18)
+	if got := gk.Display(); got != "+3" {
+		t.Errorf("band gain display at 18 = %q, want +3", got)
+	}
+	// curve -> knob sync (+ send)
+	p.eqSpec.OnChange(commonKey("efxprm3"), 22)
+	if got := p.knobs[commonKey("efxprm3")].Value(); got != 22 {
+		t.Errorf("efxprm3 knob after eqSpec change = %d, want 22", got)
+	}
+	if n := len(*out); n == 0 || (*out)[n-1].key != commonKey("efxprm3") || (*out)[n-1].value != 22 {
+		t.Errorf("send after eqSpec change = %v", *out)
+	}
+	// device update -> curve point
+	p.applyParam(commonKey("efxprm5"), 10)
+	if _, y := p.eqSpec.Point(4); y != 10 {
+		t.Errorf("eqSpec point 4 y after applyParam = %d, want 10", y)
+	}
+	// knob -> curve sync
+	p.knobs[commonKey("efxprm6")].OnChange(25)
+	if _, y := p.eqSpec.Point(5); y != 25 {
+		t.Errorf("eqSpec point 5 y after knob change = %d, want 25", y)
+	}
+}
+
+// TestPatchEditorEFXTwoWaySwitches pins that EFXPRM slots whose spec for
+// the current type has exactly two values render as 2-way switches with
+// the option names as state labels (and send the wire value 0/1).
+func TestPatchEditorEFXTwoWaySwitches(t *testing.T) {
+	p, out := newTestEditor()
+	// STEREO-EQ PRM1 LOW FREQ: 200/400 -> switch
+	p.applyEFXType(efxTypeStereoEQ)
+	key := commonKey("efxprm1")
+	if !p.efxSlotIsSwitch(key) {
+		t.Fatal("STEREO-EQ PRM1 should be a 2-way switch")
+	}
+	sw := p.efxPrmSw[key]
+	if sw.Title != "LOW FREQ" || sw.OffLabel != "200" || sw.OnLabel != "400" {
+		t.Errorf("LOW FREQ switch = title %q off %q on %q, want LOW FREQ 200 400", sw.Title, sw.OffLabel, sw.OnLabel)
+	}
+	sw.OnChange(true)
+	if n := len(*out); n == 0 || (*out)[n-1].key != key || (*out)[n-1].value != 1 {
+		t.Errorf("send after switch on = %v, want [%s 1]", *out, key)
+	}
+	p.applyParam(key, 0)
+	if sw.On() {
+		t.Error("switch still on after applyParam(0)")
+	}
+	// OVERDRIVE PRM1 DRIVE is raw 0-127 -> knob, not a switch
+	p.applyEFXType(1)
+	if p.efxSlotIsSwitch(key) {
+		t.Error("OVERDRIVE PRM1 DRIVE should not be a switch")
+	}
+	if got := p.knobs[key].Title; got != "*DRIVE" {
+		t.Errorf("OVERDRIVE PRM1 knob title = %q, want *DRIVE", got)
+	}
+	// STEREO-DELAY PRM1 MODE: NORMAL/CROSS -> switch
+	p.applyEFXType(16)
+	if !p.efxSlotIsSwitch(key) {
+		t.Fatal("STEREO-DELAY PRM1 should be a 2-way switch")
+	}
+	sw = p.efxPrmSw[key]
+	if sw.OffLabel != "NORMAL" || sw.OnLabel != "CROSS" || sw.Title != "MODE" {
+		t.Errorf("MODE switch = %q %q/%q, want MODE NORMAL/CROSS", sw.Title, sw.OffLabel, sw.OnLabel)
+	}
+}
+
+// TestPatchEditorValueNames pins that parameters with known value names
+// show names instead of numbers: short names (<=4 chars) stay on the knob
+// as its readout format, longer names become dropdowns, two-valued params
+// become 2-way switches with the names as state labels.
+func TestPatchEditorValueNames(t *testing.T) {
+	if !namesFitKnob([]string{"OFF", "LPF", "PKG"}) || namesFitKnob([]string{"OFF", "CLOCK", "TAP"}) {
+		t.Errorf("namesFitKnob broken")
+	}
+	p, out := newTestEditor()
+	// short names -> knob with name readout: LFO1 WAVE at wire 2 = SAW
+	wk := p.knobs["patch/temp/tone/1/lfo1/wave"]
+	if wk == nil {
+		t.Fatal("lfo1 wave should be a knob")
+	}
+	if wk.Max != 7 {
+		t.Errorf("lfo1 wave knob range = 0..%d, want 0..7", wk.Max)
+	}
+	wk.Set(2)
+	if got := wk.Display(); got != "SAW" {
+		t.Errorf("lfo1 wave display at 2 = %q, want SAW", got)
+	}
+	// TVF FILTERTYPE: knob, PKG at 4
+	fk := p.knobs["patch/temp/tone/1/tvf/filtertype"]
+	fk.Set(4)
+	if got := fk.Display(); got != "PKG" {
+		t.Errorf("filtertype display at 4 = %q, want PKG", got)
+	}
+	// key range: note names on the knob
+	kk := p.knobs["patch/temp/tone/1/keylower"]
+	kk.Set(60)
+	if got := kk.Display(); got != "C4" {
+		t.Errorf("keylower display at 60 = %q, want C4", got)
+	}
+	// long names -> dropdown: tone delay mode, reverb type
+	if _, ok := p.dds["patch/temp/tone/1/delaymode"]; !ok {
+		t.Error("delaymode should be a dropdown")
+	}
+	if _, ok := p.dds["patch/temp/common/reverbtype"]; !ok {
+		t.Error("reverbtype should be a dropdown")
+	}
+	dd := p.dds["patch/temp/common/reverbtype"]
+	if len(dd.Options) != 8 || dd.Options[7] != "PAN-DLY" {
+		t.Errorf("reverbtype options = %v", dd.Options)
+	}
+	dd.OnChange(5)
+	if n := len(*out); n == 0 || (*out)[n-1].value != 5 {
+		t.Errorf("reverbtype send = %v, want value 5", *out)
+	}
+	p.applyParam("patch/temp/common/reverbtype", 2)
+	if dd.Value() != 2 {
+		t.Errorf("reverbtype dropdown after applyParam(2) = %d", dd.Value())
+	}
+	// two-valued -> 2-way switch with name labels: priority LAST/LOUDEST
+	tg := p.toggles["patch/temp/common/priority"]
+	if tg == nil {
+		t.Fatal("priority should be a 2-way switch")
+	}
+	if tg.OffLabel != "LAST" || tg.OnLabel != "LOUDEST" {
+		t.Errorf("priority labels = %q/%q, want LAST/LOUDEST", tg.OffLabel, tg.OnLabel)
+	}
+	// lfo keytrig (declared 0-127, two names) -> switch too
+	if p.toggles["patch/temp/tone/1/lfo1/keytrig"] == nil {
+		t.Error("lfo1 keytrig should be a 2-way switch")
+	}
+}
+
+// TestStripSectionPrefix pins the section-name stripping of widget titles
+// (EFXOUT -> OUT etc.) and that it is applied to the built sections.
+func TestStripSectionPrefix(t *testing.T) {
+	cases := []struct{ sec, title, want string }{
+		{"EFX", "EFXOUT", "OUT"},
+		{"EFX", "EFXLEVEL", "LEVEL"},
+		{"CHORUS", "CHORUSLEVEL", "LEVEL"},
+		{"REVERB", "REVERBTYPE", "TYPE"},
+		{"LFO 1", "LFO1 RATE", "RATE"},
+		{"PITCH", "PITCH COARSE", "COARSE"},
+		{"EFX", "LEVEL", "LEVEL"},  // no section prefix
+		{"EFX", "EFX", "EFX"},      // title == section name: unchanged
+		{"CONTROL", "KEY ASSIGN", "KEY ASSIGN"},
+	}
+	for _, c := range cases {
+		if got := stripSectionPrefix(c.sec, c.title); got != c.want {
+			t.Errorf("stripSectionPrefix(%q, %q) = %q, want %q", c.sec, c.title, got, c.want)
+		}
+	}
+	// applied to the built sections: LFO 1 section knob RATE, PITCH COARSE
+	p, _ := newTestEditor()
+	if got := p.knobs["patch/temp/tone/1/lfo1/rate"].Title; got != "RATE" {
+		t.Errorf("tone/1/lfo1/rate title = %q, want RATE", got)
+	}
+	if got := p.knobs["patch/temp/tone/1/pitch/coarse"].Title; got != "COARSE" {
+		t.Errorf("tone/1/pitch/coarse title = %q, want COARSE", got)
+	}
+	if got := p.knobs["patch/temp/common/choruslevel"].Title; got != "LEVEL" {
+		t.Errorf("choruslevel title = %q, want LEVEL", got)
+	}
+	// the EFX type dropdown in the EFX section: EFX TYPE -> TYPE
+	if got := p.dds[efxTypeKey].Title; got != "TYPE" {
+		t.Errorf("efxtype dropdown title = %q, want TYPE", got)
+	}
+}
+
+// TestPatchEditorEFXCtrlTargetLabels pins the static ctrl-target labels of
+// the shared EFX line: <param1> - CTRL1 SRC - CTRL1 DEPTH - <param2> -
+// CTRL2 SRC - CTRL2 DEPTH, with <paramN> from the guide's ctrl-src table.
+func TestPatchEditorEFXCtrlTargetLabels(t *testing.T) {
+	p, _ := newTestEditor()
+	// default type 0 (STEREO-EQ): CTRL1 -> LEVEL, CTRL2 -> none
+	if p.ctrl1Label != "LEVEL" || p.ctrl2Label != "-" {
+		t.Errorf("STEREO-EQ labels = %q/%q, want LEVEL/-", p.ctrl1Label, p.ctrl2Label)
+	}
+	p.applyEFXType(1) // OVERDRIVE: Drive, Pan
+	if p.ctrl1Label != "DRIVE" || p.ctrl2Label != "PAN" {
+		t.Errorf("OVERDRIVE labels = %q/%q, want DRIVE/PAN", p.ctrl1Label, p.ctrl2Label)
+	}
+	p.applyEFXType(6) // AUTO-WAH: Rate, Manual
+	if p.ctrl1Label != "RATE" || p.ctrl2Label != "MANUAL" {
+		t.Errorf("AUTO-WAH labels = %q/%q, want RATE/MANUAL", p.ctrl1Label, p.ctrl2Label)
+	}
+	p.applyEFXType(34) // CHORUS->DELAY: CHO BAL, DELAY BAL
+	if p.ctrl1Label != "CHO BAL" || p.ctrl2Label != "DELAY BAL" {
+		t.Errorf("CHORUS->DELAY labels = %q/%q, want CHO BAL/DELAY BAL", p.ctrl1Label, p.ctrl2Label)
+	}
+	// device-originated type changes update the labels too
+	p.applyParam(efxTypeKey, 21) // 2VOICE-PITCH-SHIFTER: COARSE A, COARSE B
+	if p.ctrl1Label != "COARSE A" || p.ctrl2Label != "COARSE B" {
+		t.Errorf("2VOICE labels = %q/%q, want COARSE A/COARSE B", p.ctrl1Label, p.ctrl2Label)
 	}
 }
 
@@ -471,6 +803,42 @@ func TestPatchEditorEQSection(t *testing.T) {
 	}
 	if efx.items[1].kind != itemEQ || efx.items[2].kind != itemEQKnobs {
 		t.Errorf("EFX items[1..2] = %+v, %+v, want itemEQ, itemEQKnobs", efx.items[1], efx.items[2])
+	}
+	// items[3] is the one-line row of all effect-specific EFXPRM knobs;
+	// items[4] is the second line: one row with all EFX params every
+	// effect has (knobs + CTRL SRC dropdowns)
+	if efx.items[3].kind != itemEFXPrms || efx.items[3].key != efxPrmLineKey {
+		t.Errorf("EFX items[3] = %+v, want itemEFXPrms %s", efx.items[3], efxPrmLineKey)
+	}
+	if len(efx.items) != 5 || efx.items[4].kind != itemEFXShared || efx.items[4].key != efxSharedLineKey {
+		t.Errorf("EFX items[4] = %+v (len %d), want itemEFXShared %s as the last item", efx.items[4], len(efx.items), efxSharedLineKey)
+	}
+	// the shared line binds every shared param (knob, dropdown or switch)
+	for _, n := range efxSharedNames {
+		key := commonKey(n)
+		if _, ok := p.knobs[key]; !ok {
+			if _, ok := p.dds[key]; !ok {
+				if _, ok := p.switches[key]; !ok {
+					t.Errorf("shared EFX param %q has no widget", key)
+				}
+			}
+		}
+	}
+	// EFXOUT is a 3-position switch knob with MIX/OUT1/OUT2, titled OUT
+	out := p.switches[commonKey("efxout")]
+	if out == nil {
+		t.Fatal("efxout should be a switch knob")
+	}
+	if out.Title != "OUT" || len(out.Labels) != 3 || out.Labels[0] != "MIX" || out.Labels[2] != "OUT2" {
+		t.Errorf("efxout switch = title %q labels %v, want OUT [MIX OUT1 OUT2]", out.Title, out.Labels)
+	}
+	out.OnChange(2)
+	// the shared EFX params carry the stripped titles (EFXLEVEL -> LEVEL)
+	if got := p.knobs[commonKey("efxlevel")].Title; got != "LEVEL" {
+		t.Errorf("efxlevel title = %q, want LEVEL", got)
+	}
+	if got := p.knobs[commonKey("efxchorus")].Title; got != "CHORUS" {
+		t.Errorf("efxchorus title = %q, want CHORUS", got)
 	}
 	// the curve widget and its key bindings
 	if p.eq == nil {
@@ -534,10 +902,22 @@ func TestPatchEditorEQSection(t *testing.T) {
 	if got := fk.Display(); got != "1250" {
 		t.Errorf("freq knob display at 8 = %q, want \"1250\" Hz", got)
 	}
-	// switching to another EFX type resets the knobs to the raw 0-127 range
+	// switching to another EFX type applies that type's specs: DISTORTION
+	// PRM2 = LEVEL (raw 0-127), PRM5 = AMP TYPE (enum 0..3)
 	p.applyEFXType(2)
-	if gk.Max != 127 || gk.Format != nil || fk.Max != 127 {
-		t.Errorf("after type 2: gain knob = %d..%d formatSet=%v, freq knob max=%d, want 0..127, false, 127", gk.Min, gk.Max, gk.Format != nil, fk.Max)
+	if gk.Max != 127 || gk.Min != 0 {
+		t.Errorf("after type 2: LEVEL knob = %d..%d, want 0..127", gk.Min, gk.Max)
+	}
+	gk.Set(42)
+	if got := gk.Display(); got != "42" {
+		t.Errorf("LEVEL display at 42 = %q, want \"42\"", got)
+	}
+	if fk.Max != 3 || fk.Min != 0 {
+		t.Errorf("after type 2: AMP TYPE knob = %d..%d, want 0..3", fk.Min, fk.Max)
+	}
+	fk.Set(1)
+	if got := fk.Display(); got != "BUILT-IN" {
+		t.Errorf("AMP TYPE display at 1 = %q, want BUILT-IN", got)
 	}
 	p.applyEFXType(efxTypeStereoEQ)
 	// the EQ knob line order: LOW, P1, P2, HIGH, LEVEL
@@ -548,15 +928,16 @@ func TestPatchEditorEQSection(t *testing.T) {
 	// visibility gating: default EFX type is 0 (STEREO-EQ)
 	eqItem := item{kind: itemEQ, key: eqKey}
 	eqKnobItem := item{kind: itemEQKnobs, key: eqKey}
+	prmLine := item{kind: itemEFXPrms, key: efxPrmLineKey}
 	prmKnob := item{kind: itemKnob, key: commonKey("efxprm1")}
-	if !p.showItem(eqItem) || !p.showItem(eqKnobItem) || p.showItem(prmKnob) {
-		t.Errorf("STEREO-EQ: showItem = eq %v, eqKnobs %v, prmKnob %v, want true, true, false",
-			p.showItem(eqItem), p.showItem(eqKnobItem), p.showItem(prmKnob))
+	if !p.showItem(eqItem) || !p.showItem(eqKnobItem) || p.showItem(prmLine) || p.showItem(prmKnob) {
+		t.Errorf("STEREO-EQ: showItem = eq %v, eqKnobs %v, prmLine %v, prmKnob %v, want true, true, false, false",
+			p.showItem(eqItem), p.showItem(eqKnobItem), p.showItem(prmLine), p.showItem(prmKnob))
 	}
 	p.applyEFXType(2) // DISTORTION
-	if p.showItem(eqItem) || p.showItem(eqKnobItem) || !p.showItem(prmKnob) {
-		t.Errorf("type 2: showItem = eq %v, eqKnobs %v, prmKnob %v, want false, false, true",
-			p.showItem(eqItem), p.showItem(eqKnobItem), p.showItem(prmKnob))
+	if p.showItem(eqItem) || p.showItem(eqKnobItem) || !p.showItem(prmLine) || !p.showItem(prmKnob) {
+		t.Errorf("type 2: showItem = eq %v, eqKnobs %v, prmLine %v, prmKnob %v, want false, false, true, true",
+			p.showItem(eqItem), p.showItem(eqKnobItem), p.showItem(prmLine), p.showItem(prmKnob))
 	}
 	// non-EFX items are always shown
 	p.applyEFXType(efxTypeStereoEQ)

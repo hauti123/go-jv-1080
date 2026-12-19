@@ -44,6 +44,7 @@ type Param struct {
 	Kind   ParamKind // how UI values convert to wire bytes
 	Min    int       // UI value minimum (for KindBipolar/KindPan: signed)
 	Max    int       // UI value maximum
+	Names  []string  // display names of the wire values (index = wire value), if known (doc/jv-1080-midi.md); nil = plain number
 	Offset int       // byte offset within the block (device-internal)
 	Block  string    // "common" or "tone/N" (device-internal)
 	area   message.Address
@@ -60,6 +61,7 @@ type paramSpec struct {
 	kind   ParamKind
 	min    int
 	max    int
+	names  []string // display names of the wire values (see valueNames)
 }
 
 // paramSize is the number of wire bytes a parameter occupies.
@@ -91,9 +93,22 @@ func toneSpec(t int, tmpl paramSpec) paramSpec {
 // doc/patch-edit-mode-structure.md.
 var tempPatchParams = buildTempPatchParams()
 
+// valueNamesKey maps a block/name pair to its valueNames map key,
+// normalizing per-tone blocks "tone/N[/...]" to the template "tone/0[/...]".
+func valueNamesKey(block, name string) string {
+	if segs := strings.Split(block, "/"); len(segs) >= 2 && segs[0] == "tone" {
+		segs[1] = "0"
+		block = strings.Join(segs, "/")
+	}
+	return block + "/" + name
+}
+
 func buildTempPatchParams() []paramSpec {
 	var specs []paramSpec
-	add := func(s paramSpec) { specs = append(specs, s) }
+	add := func(s paramSpec) {
+		s.names = valueNames[valueNamesKey(s.block, s.name)]
+		specs = append(specs, s)
+	}
 
 	// --- Patch common (*1-3-1) ---
 	add(paramSpec{name: "name", block: "common", offset: 0x00, kind: KindName})
@@ -301,6 +316,7 @@ func resolveParam(key string) (Param, error) {
 			Kind:   spec.kind,
 			Min:    spec.min,
 			Max:    spec.max,
+			Names:  spec.names,
 			Offset: spec.offset,
 			Block:  spec.block,
 			area:   addr,

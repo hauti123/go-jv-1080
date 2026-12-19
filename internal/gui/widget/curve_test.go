@@ -105,6 +105,48 @@ func TestCurveDragMovesDeviceValues(t *testing.T) {
 	}
 }
 
+// TestCurveFixedXOnlyMovesY pins FixedX points (SPECTRUM bands): dragging
+// moves the point only up/down in y; x stays fixed at the band frequency
+// and no XKey OnChange fires (XKey is empty).
+func TestCurveFixedXOnlyMovesY(t *testing.T) {
+	points := []CurvePoint{
+		{Name: "250", YKey: "prm1", FixedX: true, XDisp: 250},
+		{Name: "8000", YKey: "prm8", FixedX: true, XDisp: 8000},
+	}
+	c := NewCurve("SPECTRUM", points, 0, 0, 0, 30)
+	c.LogX = true
+	c.DispMin, c.DispMax = 200, 8000
+	c.SetPoint(0, 0, 15)
+	c.SetPoint(1, 0, 15)
+	var got []string
+	c.OnChange = func(key string, value int) { got = append(got, key) }
+	iw, ih := float32(127), float32(127)
+	curveDragSeq(c, 0, iw, ih, f32.Pt(60, -20)) // far right + up
+	// y: 15 + round(30*20/127) = 20; x must stay fixed
+	if x, y := c.Point(0); x != 0 || y != 20 {
+		t.Errorf("Point(0) after drag = (%d,%d), want (0,20): x fixed, y moved", x, y)
+	}
+	for _, k := range got {
+		if k == "" {
+			t.Errorf("OnChange fired with empty key (x moved on a FixedX point)")
+		}
+	}
+	if len(got) != 1 || got[0] != "prm1" {
+		t.Errorf("OnChange calls = %v, want [prm1] only", got)
+	}
+	// the fixed x position sits at the band frequency on the log axis:
+	// 250 Hz of 200..8000 Hz vs the 8000 Hz point at the right edge
+	n0 := c.normX(0, 0)
+	n1 := c.normX(1, 0)
+	want0 := (math.Log(250) - math.Log(200)) / (math.Log(8000) - math.Log(200))
+	if math.Abs(n0-want0) > 1e-9 {
+		t.Errorf("normX(0) = %v, want %v (250 Hz on the 200..8000 log axis)", n0, want0)
+	}
+	if n1 != 1 {
+		t.Errorf("normX(1) = %v, want 1 (8000 Hz = right edge)", n1)
+	}
+}
+
 // TestCurveDragXFree pins that a dragged point moves freely in x (it may
 // pass its neighbours, like the knobs allow) and is clamped only to the
 // axis ranges.
