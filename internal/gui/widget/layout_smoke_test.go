@@ -65,4 +65,14 @@ func TestLayoutSmoke(t *testing.T) {
 	if d := env.Layout(gtx, &th); d.Size.X <= 0 || d.Size.Y <= 0 {
 		t.Errorf("envelope dims = %v", d.Size)
 	}
+	cv := NewCurve("EQ", []CurvePoint{
+		{Name: "LOW", XKey: "patch/temp/common/efxprm1", YKey: "patch/temp/common/efxprm2"},
+		{Name: "P1", XKey: "patch/temp/common/efxprm5", YKey: "patch/temp/common/efxprm7", QKey: "patch/temp/common/efxprm6"},
+		{Name: "P2", XKey: "patch/temp/common/efxprm8", YKey: "patch/temp/common/efxprm10", QKey: "patch/temp/common/efxprm9"},
+		{Name: "HIGH", XKey: "patch/temp/common/efxprm3", YKey: "patch/temp/common/efxprm4"},
+	}, 0, 127, 0, 127)
+	cv.SetPoint(1, 60, 100)
+	if d := cv.Layout(gtx, &th); d.Size.X <= 0 || d.Size.Y <= 0 {
+		t.Errorf("curve dims = %v", d.Size)
+	}
 }

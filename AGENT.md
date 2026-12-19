@@ -24,6 +24,7 @@ Go module `go-jv-1080` (go.mod: Go 1.24.2+; toolchain here: go1.27.3 windows/amd
 
 - CLI: `go build -o jv1080-cli.exe ./cmd/jv1080-cli`
 - GUI: `go build -o jv1080-gui.exe ./cmd/jv1080-gui`
+- After any code change that affects an executable, rebuild the respective .exe (CLI and/or GUI) so the binary always matches the source.
 - `cmd/gui-proto` is a throwaway prototype — skip it unless the user says otherwise.
 - Sanity checks: `go vet ./...`, `go test ./...`.
   - `scripts/run-integration-tests.ps1` needs a **real connected JV-1080** and writes to a user patch slot — ask before running it.

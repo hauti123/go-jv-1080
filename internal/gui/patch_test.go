@@ -2,6 +2,7 @@ package gui
 
 import (
 	"image"
+	"math"
 	"strings"
 	"testing"
 
@@ -447,6 +448,201 @@ func TestPatchEditorEFXTypeDropdown(t *testing.T) {
 	if got := p.knobs["patch/temp/common/efxprm3"].Value(); got != 99 {
 		t.Errorf("efxprm3 knob = %d, want 99", got)
 	}
+}
+
+// TestPatchEditorEQSection pins the EFX section structure for STEREO-EQ:
+// after the EFX type dropdown comes the EQ curve widget and its knob line,
+// the curve is bound to the efxprm keys with a log frequency axis, and the
+// EQ items are shown only for EFX type STEREO-EQ while the generic PRM
+// knobs are shown for every other type.
+func TestPatchEditorEQSection(t *testing.T) {
+	p, _ := newTestEditor()
+	var efx *section
+	for i := range p.content[0] {
+		if p.content[0][i].title == "EFX" {
+			efx = &p.content[0][i]
+		}
+	}
+	if efx == nil {
+		t.Fatal("common tab has no EFX section")
+	}
+	if efx.items[0].kind != itemDD || efx.items[0].key != efxTypeKey {
+		t.Errorf("EFX items[0] = %+v, want itemDD %s", efx.items[0], efxTypeKey)
+	}
+	if efx.items[1].kind != itemEQ || efx.items[2].kind != itemEQKnobs {
+		t.Errorf("EFX items[1..2] = %+v, %+v, want itemEQ, itemEQKnobs", efx.items[1], efx.items[2])
+	}
+	// the curve widget and its key bindings
+	if p.eq == nil {
+		t.Fatal("no EQ curve widget")
+	}
+	want := []struct{ name, x, y, q string }{
+		{"LOW", "patch/temp/common/efxprm1", "patch/temp/common/efxprm2", ""},
+		{"P1", "patch/temp/common/efxprm5", "patch/temp/common/efxprm7", "patch/temp/common/efxprm6"},
+		{"P2", "patch/temp/common/efxprm8", "patch/temp/common/efxprm10", "patch/temp/common/efxprm9"},
+		{"HIGH", "patch/temp/common/efxprm3", "patch/temp/common/efxprm4", ""},
+	}
+	if len(p.eq.Points) != len(want) {
+		t.Fatalf("eq points = %d, want %d", len(p.eq.Points), len(want))
+	}
+	for i, w := range want {
+		pt := p.eq.Points[i]
+		if pt.Name != w.name || pt.XKey != w.x || pt.YKey != w.y || pt.QKey != w.q {
+			t.Errorf("eq point %d = %+v, want %+v", i, pt, w)
+		}
+	}
+	if !p.eq.LogX || p.eq.DispMin != 200 || p.eq.DispMax != 8000 {
+		t.Errorf("eq axis: LogX=%v disp=%v..%v, want true 200..8000 Hz", p.eq.LogX, p.eq.DispMin, p.eq.DispMax)
+	}
+	if p.eq.YZero != jv1080.EQGainZero || p.eq.YMax != jv1080.EQGainWireMax {
+		t.Errorf("eq y: zero=%d max=%d, want %d/%d (0 dB at 15 of 0..30)", p.eq.YZero, p.eq.YMax, jv1080.EQGainZero, jv1080.EQGainWireMax)
+	}
+	if p.eq.QMin != 0 || p.eq.QMax != len(jv1080.EQQFactors)-1 {
+		t.Errorf("eq q range = %d..%d, want 0..%d", p.eq.QMin, p.eq.QMax, len(jv1080.EQQFactors)-1)
+	}
+	// each curve point snaps to the discrete STEREO-EQ frequency ticks
+	if len(p.eq.Points[0].XTicks) != 2 || len(p.eq.Points[1].XTicks) != 17 || len(p.eq.Points[3].XTicks) != 2 {
+		t.Errorf("eq XTicks lens = %d/%d/%d/%d, want 2/17/17/2",
+			len(p.eq.Points[0].XTicks), len(p.eq.Points[1].XTicks), len(p.eq.Points[2].XTicks), len(p.eq.Points[3].XTicks))
+	}
+	// STEREO-EQ knobs have discrete wire ranges and displayed units
+	gk := p.knobs[commonKey("efxprm2")] // LOW GAIN
+	if gk.Min != 0 || gk.Max != 30 {
+		t.Errorf("gain knob range = %d..%d, want 0..30", gk.Min, gk.Max)
+	}
+	gk.Set(18)
+	if got := gk.Display(); got != "+3" {
+		t.Errorf("gain knob display at 18 = %q, want \"+3\" dB", got)
+	}
+	gk.Set(15)
+	if got := gk.Display(); got != "0" {
+		t.Errorf("gain knob display at 15 = %q, want \"0\" dB", got)
+	}
+	qk := p.knobs[commonKey("efxprm6")] // P1 Q
+	if qk.Min != 0 || qk.Max != 4 {
+		t.Errorf("Q knob range = %d..%d, want 0..4", qk.Min, qk.Max)
+	}
+	qk.Set(4)
+	if got := qk.Display(); got != "9.0" {
+		t.Errorf("Q knob display at 4 = %q, want \"9.0\"", got)
+	}
+	fk := p.knobs[commonKey("efxprm5")] // P1 FREQ
+	if fk.Min != 0 || fk.Max != 16 {
+		t.Errorf("peaking freq knob range = %d..%d, want 0..16", fk.Min, fk.Max)
+	}
+	fk.Set(8)
+	if got := fk.Display(); got != "1250" {
+		t.Errorf("freq knob display at 8 = %q, want \"1250\" Hz", got)
+	}
+	// switching to another EFX type resets the knobs to the raw 0-127 range
+	p.applyEFXType(2)
+	if gk.Max != 127 || gk.Format != nil || fk.Max != 127 {
+		t.Errorf("after type 2: gain knob = %d..%d formatSet=%v, freq knob max=%d, want 0..127, false, 127", gk.Min, gk.Max, gk.Format != nil, fk.Max)
+	}
+	p.applyEFXType(efxTypeStereoEQ)
+	// the EQ knob line order: LOW, P1, P2, HIGH, LEVEL
+	wantOrder := []string{"efxprm1", "efxprm2", "efxprm5", "efxprm6", "efxprm7", "efxprm8", "efxprm9", "efxprm10", "efxprm3", "efxprm4", "efxprm11"}
+	if strings.Join(eqPrmOrder, ",") != strings.Join(wantOrder, ",") {
+		t.Errorf("eqPrmOrder = %v, want %v", eqPrmOrder, wantOrder)
+	}
+	// visibility gating: default EFX type is 0 (STEREO-EQ)
+	eqItem := item{kind: itemEQ, key: eqKey}
+	eqKnobItem := item{kind: itemEQKnobs, key: eqKey}
+	prmKnob := item{kind: itemKnob, key: commonKey("efxprm1")}
+	if !p.showItem(eqItem) || !p.showItem(eqKnobItem) || p.showItem(prmKnob) {
+		t.Errorf("STEREO-EQ: showItem = eq %v, eqKnobs %v, prmKnob %v, want true, true, false",
+			p.showItem(eqItem), p.showItem(eqKnobItem), p.showItem(prmKnob))
+	}
+	p.applyEFXType(2) // DISTORTION
+	if p.showItem(eqItem) || p.showItem(eqKnobItem) || !p.showItem(prmKnob) {
+		t.Errorf("type 2: showItem = eq %v, eqKnobs %v, prmKnob %v, want false, false, true",
+			p.showItem(eqItem), p.showItem(eqKnobItem), p.showItem(prmKnob))
+	}
+	// non-EFX items are always shown
+	p.applyEFXType(efxTypeStereoEQ)
+	if !p.showItem(item{kind: itemKnob, key: commonKey("level")}) {
+		t.Error("showItem(level knob) = false, want true")
+	}
+}
+
+// TestPatchEditorEQSync pins the two-way sync between the EQ curve widget
+// and the efxprm knobs: knob -> curve, curve -> knob, device -> both, and
+// that every change is sent to the device exactly once.
+func TestPatchEditorEQSync(t *testing.T) {
+	p, out := newTestEditor()
+	// knob -> curve widget (+ send); P1 FREQ wire range is 0-16
+	p.knobs[commonKey("efxprm5")].OnChange(10)
+	if x, _ := p.eq.Point(1); x != 10 {
+		t.Errorf("eq P1 x after knob change = %d, want 10", x)
+	}
+	if len(*out) != 1 || (*out)[0].key != commonKey("efxprm5") || (*out)[0].value != 10 {
+		t.Errorf("send = %v, want [%s 10]", *out, commonKey("efxprm5"))
+	}
+	// curve widget -> knob (+ send)
+	p.eq.OnChange(commonKey("efxprm7"), 30) // P1 GAIN
+	if got := p.knobs[commonKey("efxprm7")].Value(); got != 30 {
+		t.Errorf("efxprm7 knob after curve change = %d, want 30", got)
+	}
+	if len(*out) != 2 || (*out)[1].key != commonKey("efxprm7") || (*out)[1].value != 30 {
+		t.Errorf("send = %v, want [... %s 30]", *out, commonKey("efxprm7"))
+	}
+	// device-originated update -> both widgets, no send
+	p.applyParam(commonKey("efxprm8"), 12) // P2 FREQ
+	if x, _ := p.eq.Point(2); x != 12 {
+		t.Errorf("eq P2 x after applyParam = %d, want 12", x)
+	}
+	if got := p.knobs[commonKey("efxprm8")].Value(); got != 12 {
+		t.Errorf("efxprm8 knob after applyParam = %d, want 12", got)
+	}
+	if len(*out) != 2 {
+		t.Errorf("applyParam sent %d updates, want 0 (now %d)", len(*out)-2, len(*out))
+	}
+	// Q parameter drives the curve steepness and has a knob (wire range 0-4)
+	p.applyParam(commonKey("efxprm6"), 2) // P1 Q
+	if q := p.eq.Q(1); q != 2 {
+		t.Errorf("eq P1 q after applyParam = %d, want 2", q)
+	}
+	if got := p.knobs[commonKey("efxprm6")].Value(); got != 2 {
+		t.Errorf("efxprm6 knob after applyParam = %d, want 2", got)
+	}
+	// curve Q change -> knob (Q wire range 0-4)
+	p.eq.OnChange(commonKey("efxprm9"), 3) // P2 Q
+	if got := p.knobs[commonKey("efxprm9")].Value(); got != 3 {
+		t.Errorf("efxprm9 knob after curve Q change = %d, want 3", got)
+	}
+	// loadPatch applies the whole patch to both widget kinds (clamped to
+	// the discrete STEREO-EQ ranges)
+	patch := jv1080.NewPatch(jv1080.TemporaryPatchArea())
+	patch.Common[0x0C+5] = 8 // efxprm5 (P1 FREQ) at patch common offset 0x0C+5 -> 1250 Hz
+	p.loadPatch(patch)
+	if x, _ := p.eq.Point(1); x != 8 {
+		t.Errorf("eq P1 x after loadPatch = %d, want 8", x)
+	}
+	if got := p.knobs[commonKey("efxprm5")].Value(); got != 8 {
+		t.Errorf("efxprm5 knob after loadPatch = %d, want 8", got)
+	}
+	// the curve snaps the loaded freq to its tick position on the axis
+	wantNX := math.Log(1250.0/200.0) / math.Log(8000.0/200.0)
+	if got := p.eq.NormX(1); math.Abs(got-wantNX) > 1e-9 {
+		t.Errorf("eq P1 axis pos = %v, want %v (1250 Hz tick)", got, wantNX)
+	}
+	// layout smoke for both EFX type states (EQ line vs. generic PRM knobs)
+	th := widget.DefaultTheme()
+	layoutTab := func() {
+		gtx := layout.Context{
+			Ops:         new(op.Ops),
+			Constraints: layout.Exact(image.Pt(780, 40000)),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		}
+		p.tabs.Select(0)
+		if d := p.Layout(gtx, &th); d.Size.X <= 0 || d.Size.Y <= 0 {
+			t.Errorf("layout dims = %v", d.Size)
+		}
+	}
+	p.applyEFXType(efxTypeStereoEQ)
+	layoutTab()
+	p.applyEFXType(2)
+	layoutTab()
 }
 
 // isEnvPointKey reports whether key is a tN/lN envelope point of base.
