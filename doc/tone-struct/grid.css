@@ -1,0 +1,121 @@
+
+
+:root {
+  --box-width: 50px;
+  --box-height: 20px;
+  
+  --box-gap: 15px;
+  --row-gap: calc(var(--box-height)/2);
+
+  --font-size: 14px;
+  --text-y-correction: 2px;
+  
+  --s1x: 18px;
+  --s2x: calc(var(--s1x) + var(--box-gap) + var(--box-width));
+  --s3x: calc(var(--s2x) + var(--box-gap) + var(--box-width));
+  --s4x: calc(var(--s3x) + var(--box-gap) + var(--box-width));
+  --s5x: calc(var(--s4x) + var(--box-gap) + var(--box-width));
+  --s6x: calc(var(--s5x) + var(--box-gap) + var(--box-width));
+  --smx: calc((var(--s6x) - var(--s1x)) / 2 + var(--s1x));
+
+  --m1x: calc(var(--s1x) + var(--box-width)/2); 
+  --m2x: calc(var(--s2x) + var(--box-width)/2); 
+  --m3x: calc(var(--s3x) + var(--box-width)/2); 
+  --m4x: calc(var(--s4x) + var(--box-width)/2); 
+  --m5x: calc(var(--s5x) + var(--box-width)/2);
+  --m6x: calc(var(--s6x) + var(--box-width)/2);
+  --mmx: calc(var(--smx) + var(--box-width)/2);
+
+  --e1x: calc(var(--s1x) + var(--box-width)); 
+  --e2x: calc(var(--s2x) + var(--box-width)); 
+  --e3x: calc(var(--s3x) + var(--box-width)); 
+  --e4x: calc(var(--s4x) + var(--box-width)); 
+  --e5x: calc(var(--s5x) + var(--box-width));
+  --e6x: calc(var(--s6x) + var(--box-width));
+  --emx: calc(var(--smx) + var(--box-width));
+
+  --s1y: 50px;
+  --s2y: calc(var(--s1y) + var(--box-height) + var(--row-gap));
+  
+  --m1y: calc(var(--s1y) + var(--box-height)/2);
+  --m2y: calc(var(--s2y) + var(--box-height)/2);
+
+  --my: calc(var(--s1y) + var(--box-height) + var(--row-gap)/2);
+
+  --e1y: calc(var(--s1y) + var(--box-height));
+  --e2y: calc(var(--s2y) + var(--box-height));
+
+  --smy: calc(var(--my) - var(--box-height)/2);
+  --emy: calc(var(--my) + var(--box-height)/2);
+
+  --t1y: calc(var(--s1y) + var(--box-height)/2 + var(--font-size)/2 - var(--text-y-correction));
+  --t2y: calc(var(--s2y) + var(--box-height)/2 + var(--font-size)/2 - var(--text-y-correction));
+  --tmy: calc(var(--my)  + var(--font-size)/2 - var(--text-y-correction));
+}
+
+.box {
+    width: var(--box-width);
+    height: var(--box-height);
+    fill: #f7f7f7;
+    stroke: #1a1a1a;
+    stroke-width: 1.5;
+    rx: 6;
+}
+
+.bbox {
+    width: var(--box-width);
+    height: var(--box-height);
+    fill: #1a1a1a;
+    stroke: #1a1a1a;
+    stroke-width: 1.5;
+    rx: 6;
+}
+
+/* Columns */
+.bc1 { x: var(--s1x); }
+.bc2 { x: var(--s2x); }
+.bc3 { x: var(--s3x); }
+.bc4 { x: var(--s4x); }
+.bc5 { x: var(--s5x); }
+.bc6 { x: var(--s6x); }
+.bcm { x: var(--smx); }
+
+/* Rows */
+.br1 { y: var(--s1y); }
+.br2 { y: var(--s2y); }
+.brm { y: var(--smy); }
+
+.boxlabel {
+  transform: translate(var(--x), var(--y));
+  font-family: Helvetica, Arial, sans-serif;
+  font-size: var(--font-size);
+  text-anchor: middle;
+  fill: #000;
+}
+
+.bboxlabel {
+  transform: translate(var(--x), var(--y));
+  font-family: Helvetica, Arial, sans-serif;
+  font-size: var(--font-size);
+  text-anchor: middle;
+  fill: #f7f7f7;
+}
+
+.tc1 { --x: var(--m1x); }
+.tc2 { --x: var(--m2x); }
+.tc3 { --x: var(--m3x); }
+.tc4 { --x: var(--m4x); }
+.tc5 { --x: var(--m5x); }
+.tc6 { --x: var(--m6x); }
+
+.tcm { --x: var(--mmx); }
+
+.tr1 { --y: var(--t1y); }
+.tr2 { --y: var(--t2y); }
+.trm { --y: var(--tmy); }
+
+.arrow {
+  fill: blue;
+  stroke: #1a1a1a;
+  stroke-width: 1.5px;
+}
