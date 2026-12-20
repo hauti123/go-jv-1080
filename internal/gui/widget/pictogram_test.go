@@ -2,6 +2,7 @@ package widget
 
 import (
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -32,52 +33,63 @@ func TestToneStructPictograms(t *testing.T) {
 				t.Errorf("type %d: line (%v,%v)-(%v,%v) has no arrowhead", i+1, ln.X1, ln.Y1, ln.X2, ln.Y2)
 			}
 		}
-		// type 1 has no booster/ring mod, types 3-10 have exactly one dark box
-		dark := 0
+		// type 1/2 have no booster/ring mod, types 3-10 exactly one dark
+		// bbox (the dark type-box tab is a separate element)
+		bbox := 0
 		for _, r := range p.Rects {
-			if r.Fill == rgb(0x1a1a1a) {
-				dark++
+			if strings.Contains(r.Class, "bbox") && r.Fill == rgb(0x1a1a1a) {
+				bbox++
 			}
 		}
-		wantDark := 0
+		wantBBox := 0
 		if i >= 2 {
-			wantDark = 1
+			wantBBox = 1
 		}
-		if dark != wantDark {
-			t.Errorf("type %d: %d dark (B/R) boxes, want %d", i+1, dark, wantDark)
+		if bbox != wantBBox {
+			t.Errorf("type %d: %d dark bbox (B/R) rects, want %d", i+1, bbox, wantBBox)
 		}
 	}
 }
 
 // TestToneStructPictogramGeometry pins resolved coordinates of type 1
-// (structure-01.svg): boxes at the grid origins, arrows between the
-// box-edge/center anchors — all through the grid.css calc() variables.
-// Content bounds of type 1: x 18..393 (s1x..e6x), y 50..100 (s1y..e2y), so
-// the scene is normalized by (-18, -50), W=375, H=50.
+// (structure-01.svg, including its type tab and bounding frame): all
+// positions come through the grid.css calc()/var() variables. With
+// typetabsx/y=0 and boundingpad=10 the content bounds are x 0..395
+// (typetabsx..boundingsx+boundingwidth), y 0..90 (typetabsy..boundingsy+
+// boundingheight), so the scene is normalized by (0, 0), W=395, H=90.
 func TestToneStructPictogramGeometry(t *testing.T) {
 	p := ToneStructPictograms[0]
-	if math.Abs(float64(p.W-375)) > 0.01 || math.Abs(float64(p.H-50)) > 0.01 {
-		t.Errorf("type 1 content bounds = %vx%v, want 375x50", p.W, p.H)
+	if math.Abs(float64(p.W-395)) > 0.01 || math.Abs(float64(p.H-90)) > 0.01 {
+		t.Errorf("type 1 content bounds = %vx%v, want 395x90", p.W, p.H)
 	}
-	// first box: <rect class="box br1 bc1"/> -> x=var(--s1x)=18, y=var(--s1y)=50
-	r := p.Rects[0]
-	if r.X != 0 || r.Y != 0 || r.W != 50 || r.H != 20 || r.RX != 6 {
-		t.Errorf("type 1 rect[0] = %+v, want x=0 y=0 w=50 h=20 rx=6 (normalized)", r)
+	// type tab: <rect class="type-box"/> -> x=var(--typetabsx)=0, y=0, 70x20
+	if r := p.Rects[0]; r.Class != "type-box" || r.X != 0 || r.Y != 0 || r.W != 70 || r.H != 20 {
+		t.Errorf("type 1 rect[0] = %+v, want type-box at (0,0) 70x20", r)
+	}
+	// bounding frame: <rect class="bounding-box"/> -> (0,20) 395x70
+	if r := p.Rects[1]; r.Class != "bounding-box" || r.X != 0 || r.Y != 20 || r.W != 395 || r.H != 70 {
+		t.Errorf("type 1 rect[1] = %+v, want bounding-box at (0,20) 395x70", r)
+	}
+	// first tone box: <rect class="box br1 bc1"/> -> x=var(--s1x)=10, y=var(--s1y)=30
+	if r := p.Rects[2]; r.X != 10 || r.Y != 30 || r.W != 50 || r.H != 20 || r.RX != 6 {
+		t.Errorf("type 1 rect[2] = %+v, want box br1 bc1 at (10,30) 50x20 rx=6", r)
 	}
 	// first arrow: ls-x1="--e1x" ls-y1="--m1y" ls-x2="--smx" ls-y2="--m1y"
-	// e1x=68, m1y=60, smx=180.5 -> normalized (50,10)-(162.5,10)
+	// e1x=60, m1y=40, smx=172.5
 	ln := p.Lines[0]
-	if math.Abs(float64(ln.X1-50)) > 0.01 || math.Abs(float64(ln.Y1-10)) > 0.01 ||
-		math.Abs(float64(ln.X2-162.5)) > 0.01 || math.Abs(float64(ln.Y2-10)) > 0.01 {
-		t.Errorf("type 1 line[0] = (%v,%v)-(%v,%v), want (50,10)-(162.5,10)", ln.X1, ln.Y1, ln.X2, ln.Y2)
+	if math.Abs(float64(ln.X1-60)) > 0.01 || math.Abs(float64(ln.Y1-40)) > 0.01 ||
+		math.Abs(float64(ln.X2-172.5)) > 0.01 || math.Abs(float64(ln.Y2-40)) > 0.01 {
+		t.Errorf("type 1 line[0] = (%v,%v)-(%v,%v), want (60,40)-(172.5,40)", ln.X1, ln.Y1, ln.X2, ln.Y2)
 	}
-	// labels parsed with their positions: "WG 1" at (m1x, t1y) = (43, 65) -> (25, 15)
-	if len(p.Texts) != 6 {
-		t.Fatalf("type 1 texts = %d, want 6", len(p.Texts))
+	// labels: "TYPE 1" typelabel at (ttx, tty) = (35, 15), "WG 1" at (m1x, t1y) = (35, 45)
+	if len(p.Texts) != 7 {
+		t.Fatalf("type 1 texts = %d, want 7 (typelabel + 6 box labels)", len(p.Texts))
 	}
-	tx := p.Texts[0]
-	if tx.S != "WG 1" || math.Abs(float64(tx.X-25)) > 0.01 || math.Abs(float64(tx.Y-15)) > 0.01 {
-		t.Errorf("type 1 text[0] = %+v, want WG 1 at (25,15)", tx)
+	if tx := p.Texts[0]; tx.S != "TYPE 1" || math.Abs(float64(tx.X-35)) > 0.01 || math.Abs(float64(tx.Y-15)) > 0.01 {
+		t.Errorf("type 1 text[0] = %+v, want TYPE 1 at (35,15)", tx)
+	}
+	if tx := p.Texts[1]; tx.S != "WG 1" || math.Abs(float64(tx.X-35)) > 0.01 || math.Abs(float64(tx.Y-45)) > 0.01 {
+		t.Errorf("type 1 text[1] = %+v, want WG 1 at (35,45)", tx)
 	}
 }
 

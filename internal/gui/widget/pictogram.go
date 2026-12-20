@@ -26,6 +26,7 @@ type Pictogram struct {
 }
 
 type picRect struct {
+	Class              string // SVG class attribute, e.g. "box br1 bc1", "type-box"
 	X, Y, W, H, RX, SW float32
 	Fill, Stroke       color.NRGBA
 }
@@ -41,6 +42,7 @@ type picLine struct {
 }
 
 type picText struct {
+	Class      string // SVG class attribute, e.g. "boxlabel tr1 tc1", "typelabel"
 	X, Y, Size float32
 	Anchor     string // text-anchor
 	S          string
@@ -473,20 +475,16 @@ func parsePictogram(data []byte, css *cssFile) (Pictogram, error) {
 	}
 	for _, g := range doc.Groups {
 		for _, r := range g.Rects {
-			// skip the doc furniture: the type tab (type-box + typelabel,
-			// the "TYPE n" heading) and the bounding frame around the
-			// diagram — the dropdown shows only the signal-flow pictogram
-			// on its own card
-			if strings.Contains(r.Class, "type-box") || strings.Contains(r.Class, "bounding-box") {
-				continue
-			}
+			// every element of the SVG is rendered as-is, including the
+			// type tab (type-box + typelabel) and the bounding-box frame
 			props, vars := css.props(r.Class)
 			x := cssEval(props["x"], vars)
 			y := cssEval(props["y"], vars)
 			w := cssEval(props["width"], vars)
 			h := cssEval(props["height"], vars)
 			p.Rects = append(p.Rects, picRect{
-				X: float32(x), Y: float32(y), W: float32(w), H: float32(h),
+				Class: r.Class,
+				X:     float32(x), Y: float32(y), W: float32(w), H: float32(h),
 				RX: float32(cssEval(props["rx"], vars)),
 				SW: float32(cssEval(props["stroke-width"], vars)),
 				Fill:   hexColor(props["fill"]),
@@ -528,14 +526,12 @@ func parsePictogram(data []byte, css *cssFile) (Pictogram, error) {
 			bump(x1, y1, x2, y2)
 		}
 		for _, t := range g.Texts {
-			if strings.Contains(t.Class, "typelabel") {
-				continue
-			}
 			props, vars := css.props(t.Class)
 			tx, ty := parseTranslate(props["transform"], vars)
 			size := cssEval(props["font-size"], vars)
 			p.Texts = append(p.Texts, picText{
-				X: float32(tx), Y: float32(ty), Size: float32(size),
+				Class: t.Class,
+				X:     float32(tx), Y: float32(ty), Size: float32(size),
 				Anchor: props["text-anchor"], S: strings.TrimSpace(t.Text),
 				Fill: hexColor(props["fill"]),
 			})
