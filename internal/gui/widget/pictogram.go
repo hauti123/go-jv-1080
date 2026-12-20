@@ -378,9 +378,21 @@ func (p *cssParser) factor() float64 {
 	return v
 }
 
-// hexColor parses an SVG color (#rrggbb, #rgb or a few named colors).
-func hexColor(s string) color.NRGBA {
+// hexColor parses an SVG color (#rrggbb, #rgb, a few named colors or a
+// var(--name) reference into the given variable scope).
+func hexColor(s string, vars map[string]string) color.NRGBA {
 	s = strings.TrimSpace(s)
+	for strings.HasPrefix(s, "var(") {
+		end := strings.LastIndexByte(s, ')')
+		if end < 0 {
+			return rgb(0)
+		}
+		raw, ok := vars[strings.TrimSpace(s[len("var("):end])]
+		if !ok {
+			return rgb(0)
+		}
+		s = strings.TrimSpace(raw)
+	}
 	if strings.HasPrefix(s, "#") {
 		if v, err := strconv.ParseUint(s[1:], 16, 32); err == nil {
 			switch len(s) - 1 {
@@ -487,8 +499,8 @@ func parsePictogram(data []byte, css *cssFile) (Pictogram, error) {
 				X:     float32(x), Y: float32(y), W: float32(w), H: float32(h),
 				RX: float32(cssEval(props["rx"], vars)),
 				SW: float32(cssEval(props["stroke-width"], vars)),
-				Fill:   hexColor(props["fill"]),
-				Stroke: hexColor(props["stroke"]),
+				Fill:   hexColor(props["fill"], vars),
+				Stroke: hexColor(props["stroke"], vars),
 			})
 			bump(x, y, x+w, y+h)
 		}
@@ -502,7 +514,7 @@ func parsePictogram(data []byte, css *cssFile) (Pictogram, error) {
 			sw := cssEval(props["stroke-width"], vars)
 			pl := picLine{
 				X1: float32(x1), Y1: float32(y1), X2: float32(x2), Y2: float32(y2),
-				W: float32(sw), Stroke: hexColor(props["stroke"]),
+				W: float32(sw), Stroke: hexColor(props["stroke"], vars),
 				Arrow: strings.Contains(ln.Class, "arrow") && mark != nil,
 			}
 			if pl.Arrow {
@@ -519,7 +531,7 @@ func parsePictogram(data []byte, css *cssFile) (Pictogram, error) {
 				pl.arrowBack = float32(refX * m)
 				pl.arrowHalf = float32(refY * m)
 				if len(mark.Paths) > 0 {
-					pl.arrowFill = hexColor(mark.Paths[0].Fill)
+					pl.arrowFill = hexColor(mark.Paths[0].Fill, css.root)
 				}
 			}
 			p.Lines = append(p.Lines, pl)
@@ -533,7 +545,7 @@ func parsePictogram(data []byte, css *cssFile) (Pictogram, error) {
 				Class: t.Class,
 				X:     float32(tx), Y: float32(ty), Size: float32(size),
 				Anchor: props["text-anchor"], S: strings.TrimSpace(t.Text),
-				Fill: hexColor(props["fill"]),
+				Fill: hexColor(props["fill"], vars),
 			})
 			bump(tx, ty-size, tx, ty)
 		}
