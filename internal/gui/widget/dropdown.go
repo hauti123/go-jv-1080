@@ -10,6 +10,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/unit"
 
 	"go-jv-1080/internal/util"
 )
@@ -35,6 +36,7 @@ type Dropdown struct {
 	Title   string   // mandatory, written below the box
 	Key     string   // device parameter key this dropdown is bound to
 	Options []string // entries of the list
+	WidthDp int      // optional box width override in dp; 0 = default ddWidthDp (packs dropdowns into a one-line parameter row)
 
 	// Pictograms optionally holds one pictogram per option (same length as
 	// Options, e.g. ToneStructPictograms for the tone structure). When set,
@@ -200,6 +202,9 @@ func (d *Dropdown) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	w := gtx.Dp(ddWidthDp)
 	if d.hasPics() {
 		w = gtx.Dp(ddWidthPicDp)
+	}
+	if d.WidthDp > 0 {
+		w = gtx.Dp(unit.Dp(d.WidthDp))
 	}
 	if max := gtx.Constraints.Max.X; w > max && max > 0 {
 		w = max

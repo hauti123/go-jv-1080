@@ -42,10 +42,17 @@ type patchEditor struct {
 	switches map[string]*widget.SwitchKnob  // key -> multi-position switch, e.g. "patch/temp/common/ctrl1hold"
 	envs    map[string]*widget.Envelope // block key -> envelope, e.g. "patch/temp/tone/1/pitch"
 	eq      *widget.Curve               // the STEREO-EQ curve widget of the EFX section
+	eqSpec  *widget.Curve               // the SPECTRUM curve widget of the EFX section (8 fixed-frequency band points)
+	efxPrmSw map[string]*widget.Toggle   // efxprm key -> 2-way switch, used when the current EFX type's spec for the slot has exactly two values
+	efxPrmDD map[string]*widget.Dropdown // efxprm key -> dropdown, used when the current EFX type's spec for the slot is an enum whose options do not fit a knob readout or exceed 6 entries
 	waves   map[int]*waveSel            // tone 1-4 -> wave group + wave number dropdowns
 	name    *widget.TextField
-	efxType int  // last known EFX type (wire value 0-39), drives the efxprm knob titles and the EQ widget visibility
-	changed bool // the user changed the current patch since it was loaded
+	efxType int            // last known EFX type (wire value 0-39), drives the efxprm knob titles/ranges/formats, the ctrl-target labels and the EQ widget visibility
+	efxWire map[string]int // efxprm key -> last known wire byte (0-127); the knob UI value may be signed (pan/feedback/...), so the wire value is tracked separately
+	// static labels of the shared EFX line naming the parameters the EFX
+	// Control Sources currently control (see EFXCtrlTarget)
+	ctrl1Label, ctrl2Label string
+	changed                bool // the user changed the current patch since it was loaded
 
 	content [5][]section // section list per tab: 0 = common, 1-4 = tone 1-4
 
@@ -106,6 +113,8 @@ const (
 	itemStructRow                // one line of the STRUCT controls: two pictogram dropdowns + two booster knobs, by keys
 	itemEQ                       // the STEREO-EQ curve widget (key = eqKey), shown only for EFX type STEREO-EQ
 	itemEQKnobs                  // the one-line knob row below the curve widget (LOW, P1, P2, HIGH, LEVEL), same visibility
+	itemEFXPrms                  // the one-line row of all effect-specific EFXPRM knobs (key = efxPrmLineKey), shown for every EFX type except STEREO-EQ
+	itemEFXShared                // the second line of the EFX section: all EFX params every effect has + ctrl-target labels (key = efxSharedLineKey)
 )
 
 // item is one entry of a section: rows of consecutive knob items are
@@ -130,9 +139,14 @@ const nameKey = "patch/temp/common/name"
 // efxTypeKey is the parameter key of the patch EFX type (wire value 0-39).
 const efxTypeKey = "patch/temp/common/efxtype"
 
-// efxTypeStereoEQ is the wire value of the STEREO-EQ EFX type — the only
-// EFX type whose parameters form an EQ curve.
+// efxTypeStereoEQ is the wire value of the STEREO-EQ EFX type — its
+// parameters form an EQ curve shown in the curve widget.
 const efxTypeStereoEQ = 0
+
+// efxTypeSpectrum is the wire value of the SPECTRUM EFX type — its eight
+// bands have fixed frequencies and adjustable gains, shown as fixed-x
+// points in the curve widget.
+const efxTypeSpectrum = 4
 
 // eqKey is the pseudo parameter key of the EQ curve widget item in the
 // EFX section (the curve binds the efxprm keys itself).
@@ -149,7 +163,8 @@ var eqPrmOrder = []string{
 }
 
 // efxPrmSet is the set of the 12 generic EFX parameter keys; their knobs
-// are hidden while the EQ knob line is shown (STEREO-EQ).
+// are rendered by the one-line EFXPRM row of the EFX section (or hidden
+// while the EQ knob line is shown for STEREO-EQ).
 var efxPrmSet = func() map[string]bool {
 	m := make(map[string]bool, 12)
 	for i := 1; i <= 12; i++ {
@@ -157,6 +172,57 @@ var efxPrmSet = func() map[string]bool {
 	}
 	return m
 }()
+
+// efxPrmLineKey is the pseudo parameter key of the one-line EFXPRM knob
+// row item in the EFX section (the row binds the efxprm keys itself).
+const efxPrmLineKey = "patch/temp/common/efxprmline"
+
+// efxSharedLineKey is the pseudo parameter key of the second line of the
+// EFX section (the shared-params row binds the keys itself).
+const efxSharedLineKey = "patch/temp/common/efxshared"
+
+// efxSharedNames are the EFX parameters every effect type has (output,
+// level, chorus/reverb send, control source/depth); they form the second
+// line of the EFX section together with the ctrl-target labels, below the
+// effect-specific EFXPRM line.
+var efxSharedNames = []string{
+	"efxout", "efxlevel", "efxchorus", "efxreverb",
+	"efxctrl1src", "efxctrl1depth", "efxctrl2src", "efxctrl2depth",
+}
+
+// efxSharedSet is efxSharedNames as full parameter keys.
+var efxSharedSet = func() map[string]bool {
+	m := make(map[string]bool, len(efxSharedNames))
+	for _, n := range efxSharedNames {
+		m[commonKey(n)] = true
+	}
+	return m
+}()
+
+// efxSharedTitles overrides the widget titles of shared EFX parameters
+// (the generic knobTitle would render "EFXCTRL1DEPTH").
+var efxSharedTitles = map[string]string{
+	commonKey("efxctrl1depth"): "CTRL1 DEPTH",
+	commonKey("efxctrl2depth"): "CTRL2 DEPTH",
+}
+
+// isEFXCtrlSrc reports whether key is one of the EFX Control Source
+// parameters (rendered as dropdowns, not knobs).
+func isEFXCtrlSrc(key string) bool {
+	return key == commonKey("efxctrl1src") || key == commonKey("efxctrl2src")
+}
+
+// efxCtrlSrcTitle returns the dropdown title of an EFX Control Source
+// parameter ("CTRL1 SRC" / "CTRL2 SRC").
+func efxCtrlSrcTitle(key string) string {
+	switch key {
+	case commonKey("efxctrl1src"):
+		return "CTRL1 SRC"
+	case commonKey("efxctrl2src"):
+		return "CTRL2 SRC"
+	}
+	return strings.ToUpper(key[strings.LastIndex(key, "/")+1:])
+}
 
 // eqCurvePoints returns the curve points of the STEREO-EQ EFX: the LOW
 // and HIGH shelf pairs and the P1/P2 peaking pairs (with Q). Each point's
@@ -175,25 +241,21 @@ func eqCurvePoints() []widget.CurvePoint {
 	}
 }
 
-// eqKnobSpec describes the discrete wire range and the display format of
-// one STEREO-EQ knob (gain knobs show dB, Q knobs the Q factor, freq knobs
-// the Hz value).
-type eqKnobSpec struct {
-	min, max int
-	format   func(v int) string
-}
-
-var eqKnobSpecs = map[string]eqKnobSpec{
-	commonKey("efxprm1"):  {0, len(jv1080.EQLowFreqs) - 1, func(v int) string { return jv1080.EQFreqName(jv1080.EQLowFreqs[:], v) }},
-	commonKey("efxprm2"):  {jv1080.EQGainWireMin, jv1080.EQGainWireMax, jv1080.EQGainDBString},
-	commonKey("efxprm3"):  {0, len(jv1080.EQHighFreqs) - 1, func(v int) string { return jv1080.EQFreqName(jv1080.EQHighFreqs[:], v) }},
-	commonKey("efxprm4"):  {jv1080.EQGainWireMin, jv1080.EQGainWireMax, jv1080.EQGainDBString},
-	commonKey("efxprm5"):  {0, len(jv1080.EQPeakingFreqs) - 1, func(v int) string { return jv1080.EQFreqName(jv1080.EQPeakingFreqs[:], v) }},
-	commonKey("efxprm6"):  {0, len(jv1080.EQQNames) - 1, jv1080.EQQName},
-	commonKey("efxprm7"):  {jv1080.EQGainWireMin, jv1080.EQGainWireMax, jv1080.EQGainDBString},
-	commonKey("efxprm8"):  {0, len(jv1080.EQPeakingFreqs) - 1, func(v int) string { return jv1080.EQFreqName(jv1080.EQPeakingFreqs[:], v) }},
-	commonKey("efxprm9"):  {0, len(jv1080.EQQNames) - 1, jv1080.EQQName},
-	commonKey("efxprm10"): {jv1080.EQGainWireMin, jv1080.EQGainWireMax, jv1080.EQGainDBString},
+// spectrumCurvePoints returns the curve points of the SPECTRUM EFX: one
+// point per band (PRM1-8 = the band gains) locked to the band's fixed
+// center frequency on the logarithmic axis, so the points only move
+// up/down.
+func spectrumCurvePoints() []widget.CurvePoint {
+	pts := make([]widget.CurvePoint, len(jv1080.SpectrumBandFreqs))
+	for i := range pts {
+		pts[i] = widget.CurvePoint{
+			Name:   jv1080.EQFreqName(jv1080.SpectrumBandFreqs[:], i),
+			YKey:   commonKey(fmt.Sprintf("efxprm%d", i+1)),
+			FixedX: true,
+			XDisp:  jv1080.SpectrumBandFreqs[i],
+		}
+	}
+	return pts
 }
 
 // newPatchEditor returns the patch edit screen with all widgets created
@@ -212,7 +274,10 @@ func newPatchEditor(send func(key string, value any), docs map[string]string) *p
 		docs:      docs,
 		hoverTags: make(map[string]*hoverTag),
 		hover:     make(map[string]time.Time),
-		itemTop:  make(map[string]int),
+		itemTop:   make(map[string]int),
+		efxWire:   make(map[string]int, 12),
+		efxPrmSw:  make(map[string]*widget.Toggle, 12),
+		efxPrmDD:  make(map[string]*widget.Dropdown, 12),
 	}
 	// every widget edit goes through p.send and marks the current patch
 	// as changed (dirty); device-originated updates via applyParam and
@@ -231,6 +296,24 @@ func newPatchEditor(send func(key string, value any), docs map[string]string) *p
 	p.eq.QMin, p.eq.QMax = 0, len(jv1080.EQQFactors)-1
 	p.eq.OnChange = func(key string, value int) {
 		p.send(key, value)
+		if efxPrmSet[key] {
+			p.efxWire[key] = value
+		}
+		if k, ok := p.knobs[key]; ok {
+			k.Set(value)
+		}
+	}
+	// the SPECTRUM curve widget of the EFX section: one point per band at
+	// its fixed frequency, movable only up/down (the band gains are
+	// efxprm1..8, wire 0-30 = -15..+15 dB)
+	p.eqSpec = widget.NewCurve("SPECTRUM", spectrumCurvePoints(), 0, 0, 0, jv1080.EQGainWireMax)
+	p.eqSpec.LogX = true
+	p.eqSpec.DispMin, p.eqSpec.DispMax = 200, 8000 // Hz
+	p.eqSpec.OnChange = func(key string, value int) {
+		p.send(key, value)
+		if efxPrmSet[key] {
+			p.efxWire[key] = value
+		}
 		if k, ok := p.knobs[key]; ok {
 			k.Set(value)
 		}
@@ -265,6 +348,54 @@ func knobTitle(block, name string) string {
 		return strings.ToUpper(segs[2] + " " + name)
 	}
 	return strings.ToUpper(name)
+}
+
+// stripSectionPrefix removes the section name from a widget title when
+// the title starts with it (e.g. EFXOUT -> OUT in the EFX section,
+// CHORUSLEVEL -> LEVEL in the CHORUS section, "LFO1 RATE" -> RATE in the
+// "LFO 1" section). Comparison ignores spaces in the section name.
+func stripSectionPrefix(sec, title string) string {
+	s := strings.ToUpper(strings.ReplaceAll(sec, " ", ""))
+	t := strings.ToUpper(title)
+	if s != "" && len(t) > len(s) && strings.HasPrefix(t, s) {
+		return strings.TrimLeft(t[len(s):], " ")
+	}
+	return title
+}
+
+// stripSectionTitles applies stripSectionPrefix to the titles of all
+// widgets referenced by the sections' items.
+func (p *patchEditor) stripSectionTitles(secs []section) {
+	for _, s := range secs {
+		strip := func(key string) {
+			if k, ok := p.knobs[key]; ok {
+				k.Title = stripSectionPrefix(s.title, k.Title)
+			}
+			if tg, ok := p.toggles[key]; ok {
+				tg.Title = stripSectionPrefix(s.title, tg.Title)
+			}
+			if sw, ok := p.switches[key]; ok {
+				sw.Title = stripSectionPrefix(s.title, sw.Title)
+			}
+			if d, ok := p.dds[key]; ok {
+				d.Title = stripSectionPrefix(s.title, d.Title)
+			}
+		}
+		for _, it := range s.items {
+			switch it.kind {
+			case itemKnob, itemToggle, itemSwitch, itemDD:
+				strip(it.key)
+			case itemSwitchRow, itemDDPair:
+				for _, k := range it.keys {
+					strip(k)
+				}
+			case itemEnv:
+				if e, ok := p.envs[it.key]; ok {
+					e.Title = stripSectionPrefix(s.title, e.Title)
+				}
+			}
+		}
+	}
 }
 
 // isSwitchParam reports whether a parameter only has the values 0 and 1
@@ -316,10 +447,10 @@ type controlWidget struct {
 	pics   []widget.Pictogram // optional per-option pictograms of a dropdown
 }
 
-// controlWidgets maps CONTROL section parameters to their special widgets:
-// the control source selects become dropdowns, the hold/peak parameters
-// become 3-position switch knobs. For all of them the wire value equals the
-// position index.
+// controlWidgets maps CONTROL section parameters (and the EFX output
+// select) to their special widgets: the control source selects become
+// dropdowns, the hold/peak parameters and EFXOUT become multi-position
+// switch knobs. For all of them the wire value equals the position index.
 var controlWidgets = map[string]controlWidget{
 	"patch/temp/common/ctrl2src":  {kind: itemDD, title: "CTRL2 SRC", labels: patchControlSources},
 	"patch/temp/common/ctrl3src":  {kind: itemDD, title: "CTRL3 SRC", labels: patchControlSources},
@@ -327,6 +458,7 @@ var controlWidgets = map[string]controlWidget{
 	"patch/temp/common/ctrl1hold": {kind: itemSwitch, title: "CTRL1 HOLD", labels: holdPeakLabels},
 	"patch/temp/common/ctrl2hold": {kind: itemSwitch, title: "CTRL2 HOLD", labels: holdPeakLabels},
 	"patch/temp/common/ctrl3hold": {kind: itemSwitch, title: "CTRL3 HOLD", labels: holdPeakLabels},
+	"patch/temp/common/efxout":    {kind: itemSwitch, title: "OUT", labels: jv1080.EFXOutNames[:]},
 }
 
 // structWidgets maps the tone structure parameters (patch common 0x44/0x46,
@@ -375,43 +507,169 @@ func specialWidgetFor(key string) (controlWidget, bool) {
 	return cw, ok
 }
 
+// namesFitKnob reports whether all value names fit inside a knob readout
+// (at most 5 characters each).
+func namesFitKnob(names []string) bool {
+	for _, n := range names {
+		if len([]rune(n)) > 5 {
+			return false
+		}
+	}
+	return true
+}
+
+// namesUseDropdown reports whether a value-name list must be rendered as a
+// dropdown instead of a knob readout: more than 6 entries in any case, or
+// any entry longer than 5 characters.
+func namesUseDropdown(names []string) bool {
+	return len(names) > 6 || !namesFitKnob(names)
+}
+
 // itemKindFor returns the widget kind for a parameter key: parameters with a
 // special widget (see controlWidgets, structWidgets) become dropdowns or
-// switch knobs, 0/1 parameters become on/off toggles, everything else a knob.
+// switch knobs, the EFX Control Source parameters become dropdowns, two-valued
+// parameters (0/1 or two value names) become on/off toggles, parameters with
+// value names too long for a knob readout (or more than 6 of them) become
+// dropdowns, everything else a knob.
 func itemKindFor(key string) itemKind {
 	if cw, ok := specialWidgetFor(key); ok {
 		return cw.kind
 	}
-	if param, err := jv1080.ResolveParam(key); err == nil && isSwitchParam(param) {
-		return itemToggle
+	if isEFXCtrlSrc(key) {
+		return itemDD
+	}
+	if param, err := jv1080.ResolveParam(key); err == nil {
+		if isSwitchParam(param) || len(param.Names) == 2 {
+			return itemToggle
+		}
+		if len(param.Names) > 0 && namesUseDropdown(param.Names) {
+			return itemDD
+		}
 	}
 	return itemKnob
 }
 
 // addParam creates the widget for a parameter — a Dropdown or SwitchKnob for
-// parameters with a special CONTROL widget, a Toggle for 0/1 parameters, a
-// knob otherwise — and wires its OnChange to send.
+// parameters with a special CONTROL widget, a dropdown for the EFX Control
+// Source parameters, a Toggle for 0/1 parameters, a knob otherwise — and
+// wires its OnChange to send.
 func (p *patchEditor) addParam(param jv1080.Param) {
 	if cw, ok := specialWidgetFor(param.Key); ok {
 		p.addControlWidget(param.Key, cw)
 		return
 	}
-	if isSwitchParam(param) {
+	if isEFXCtrlSrc(param.Key) {
+		// EFX Control Source 1/2: dropdown with the source names
+		// (wire value = option index 0-10), compact width so it fits
+		// the one-line shared-params row of the EFX section
+		dd := widget.NewDropdown(efxCtrlSrcTitle(param.Key), param.Key, jv1080.EFXCtrlSourceNames[:])
+		dd.WidthDp = 170
+		dd.OnChange = func(i int) { p.send(param.Key, i) }
+		p.dds[param.Key] = dd
+		return
+	}
+	if isSwitchParam(param) || len(param.Names) == 2 {
+		// two-valued parameter: 2-way switch
 		name := param.Key[strings.LastIndex(param.Key, "/")+1:]
 		title := knobTitle(param.Block, name)
 		p.addToggle(param.Key, title)
+		tg := p.toggles[param.Key]
 		if lbl, ok := controlSwitchLabels[param.Key]; ok {
-			tg := p.toggles[param.Key]
 			tg.Title = lbl.title
 			tg.OnLabel = lbl.on
 			tg.OffLabel = lbl.off
+		} else if len(param.Names) == 2 {
+			tg.OffLabel = param.Names[0]
+			tg.OnLabel = param.Names[1]
 		}
+		return
+	}
+	if len(param.Names) > 0 && namesUseDropdown(param.Names) {
+		// known value names that do not fit a knob readout (or more
+		// than 6 entries): dropdown (wire value = option index)
+		name := param.Key[strings.LastIndex(param.Key, "/")+1:]
+		dd := widget.NewDropdown(knobTitle(param.Block, name), param.Key, param.Names)
+		dd.OnChange = func(i int) { p.send(param.Key, i) }
+		p.dds[param.Key] = dd
 		return
 	}
 	p.addKnob(param)
 	if boosterKnobs[param.Key] {
 		p.knobs[param.Key].Format = boosterKnobFormat
 	}
+	if efxPrmSet[param.Key] {
+		// every EFXPRM slot also gets a 2-way switch, used when the
+		// current EFX type's spec for the slot has exactly two values,
+		// and a dropdown, used when the slot's enum options do not fit a
+		// knob readout or exceed 6 entries
+		p.addEFXPrmSwitch(param.Key)
+		p.addEFXPrmDropdown(param.Key)
+	}
+}
+
+// addEFXPrmSwitch creates the 2-way switch of an efxprm slot (labels are
+// set by applyEFXType from the current type's enum options) and wires its
+// OnChange to send the wire value (0/1).
+func (p *patchEditor) addEFXPrmSwitch(key string) {
+	tg := widget.NewToggle("", key)
+	tg.OnChange = func(on bool) {
+		wire := 0
+		if on {
+			wire = 1
+		}
+		p.efxWire[key] = wire
+		p.send(key, wire)
+		// mirror into the knob and the curve widgets bound to the same key
+		if k, ok := p.knobs[key]; ok {
+			k.Set(wire)
+		}
+		if p.eq != nil {
+			p.eq.SetByKey(key, wire)
+		}
+		if p.eqSpec != nil {
+			p.eqSpec.SetByKey(key, wire)
+		}
+	}
+	p.efxPrmSw[key] = tg
+}
+
+// addEFXPrmDropdown creates the dropdown of an efxprm slot (options and
+// title are set by applyEFXType from the current type's enum options) and
+// wires its OnChange to send the wire value (the option index).
+func (p *patchEditor) addEFXPrmDropdown(key string) {
+	dd := widget.NewDropdown("", key, nil)
+	dd.OnChange = func(i int) {
+		p.efxWire[key] = i
+		p.send(key, i)
+		// mirror into the knob and the curve widgets bound to the same key
+		if spec, ok := p.efxSpec(key); ok {
+			if k, ok := p.knobs[key]; ok {
+				k.Set(spec.FromWire(i))
+			}
+		}
+		if p.eq != nil {
+			p.eq.SetByKey(key, i)
+		}
+		if p.eqSpec != nil {
+			p.eqSpec.SetByKey(key, i)
+		}
+	}
+	p.efxPrmDD[key] = dd
+}
+
+// efxSlotIsSwitch reports whether the efxprm key currently renders as a
+// 2-way switch (its spec for the current EFX type is a two-option enum).
+func (p *patchEditor) efxSlotIsSwitch(key string) bool {
+	spec, ok := p.efxSpec(key)
+	return ok && spec.Kind == jv1080.EFXEnum && len(spec.Options) == 2
+}
+
+// efxSlotIsDropdown reports whether the efxprm key currently renders as a
+// dropdown (its spec for the current EFX type is an enum with more than two
+// options that do not fit a knob readout or exceed 6 entries).
+func (p *patchEditor) efxSlotIsDropdown(key string) bool {
+	spec, ok := p.efxSpec(key)
+	return ok && spec.Kind == jv1080.EFXEnum && len(spec.Options) != 2 && namesUseDropdown(spec.Options)
 }
 
 // addKnob creates a knob for a raw/bipolar/pan parameter and wires its
@@ -419,6 +677,9 @@ func (p *patchEditor) addParam(param jv1080.Param) {
 func (p *patchEditor) addKnob(param jv1080.Param) {
 	key := param.Key
 	title := knobTitle(param.Block, key[strings.LastIndex(key, "/")+1:])
+	if t, ok := efxSharedTitles[key]; ok {
+		title = t
+	}
 	var k *widget.Knob
 	switch param.Kind {
 	case jv1080.KindPan:
@@ -428,15 +689,64 @@ func (p *patchEditor) addKnob(param jv1080.Param) {
 	default:
 		k = widget.NewKnob(widget.KnobMinMax, title, key, param.Min, param.Max)
 	}
+	if len(param.Names) > 0 {
+		// known value names that fit the knob readout: show the name
+		// instead of the number; the knob value stays the wire index
+		names := param.Names
+		k.Format = func(v int) string {
+			if v < 0 {
+				v = 0
+			}
+			if v >= len(names) {
+				v = len(names) - 1
+			}
+			return names[v]
+		}
+		k.SetRange(param.Min, min(param.Max, len(names)-1))
+	}
 	k.OnChange = func(v int) {
 		p.resetDocHover(key) // a value change resets the doc-overlay hover timer
-		p.send(key, v)
-		// mirror knob changes into the EQ curve widget (efxprm keys)
+		wire := v
+		if efxPrmSet[key] {
+			// efxprm knobs work in UI units (pan/feedback/... may be
+			// signed); the device takes the wire byte
+			if spec, ok := p.efxSpec(key); ok {
+				wire = spec.ToWire(v)
+			}
+			p.efxWire[key] = wire
+		}
+		p.send(key, wire)
+		// mirror knob changes into the EQ curve widgets (efxprm keys, wire units)
 		if p.eq != nil {
-			p.eq.SetByKey(key, v)
+			p.eq.SetByKey(key, wire)
+		}
+		if p.eqSpec != nil {
+			p.eqSpec.SetByKey(key, wire)
 		}
 	}
 	p.knobs[key] = k
+}
+
+// efxPrmIndex returns the PRM number (1-12) of an efxprm parameter key,
+// or 0 if key is not an EFXPRM key.
+func efxPrmIndex(key string) int {
+	if !strings.HasPrefix(key, "patch/temp/common/efxprm") {
+		return 0
+	}
+	n, err := strconv.Atoi(strings.TrimPrefix(key, "patch/temp/common/efxprm"))
+	if err != nil || n < 1 || n > 12 {
+		return 0
+	}
+	return n
+}
+
+// efxSpec returns the spec of an efxprm key for the current EFX type.
+func (p *patchEditor) efxSpec(key string) (jv1080.EFXParamSpec, bool) {
+	i := efxPrmIndex(key)
+	if i == 0 {
+		return jv1080.EFXParamSpec{}, false
+	}
+	return jv1080.EFXParamSpecs(p.efxType)[i-1], true
 }
 
 // addToggle creates an on/off switch for a 0/1 parameter (e.g. the tone
@@ -591,33 +901,85 @@ func (p *patchEditor) addEFXType() {
 	p.applyEFXType(0)
 }
 
-// applyEFXType relabels the 12 EFXPRM knobs with the parameter names of
-// the given EFX type (unused PRMs fall back to "PRM<n>") and sets their
-// value ranges and display formats: STEREO-EQ has discrete wire ranges
-// with displayed units (Hz, dB, Q), all other types use the raw 0-127.
+// applyEFXType reworks the 12 EFXPRM knobs for the given EFX type from the
+// parameter specs transcribed from the manual (doc/efx-effect-guide.md):
+// each knob gets the parameter name of the type (parameters that can be
+// steered via EFX Control Source are prefixed with "*", like the manual's
+// asterisk), the value range and display format of the parameter (dB,
+// Hz, ms, %, pan L64..R63, balance D..:..E, enum names), and the matching
+// knob style (pan knobs with center detent, bipolar knobs for signed
+// values). Unused PRM slots fall back to a plain "PRM<n>" knob and are
+// hidden by showItem. The last known wire value is restored in UI units.
+// It also updates the ctrl-target labels of the shared EFX line.
 func (p *patchEditor) applyEFXType(t int) {
 	p.efxType = t
-	names := jv1080.EFXParamNames(t)
+	specs := jv1080.EFXParamSpecs(t)
 	for i := 1; i <= 12; i++ {
 		key := commonKey(fmt.Sprintf("efxprm%d", i))
 		k, ok := p.knobs[key]
 		if !ok {
 			continue
 		}
-		if n := names[i-1]; n != "" {
-			k.Title = n
-		} else {
+		spec := specs[i-1]
+		if spec.Name == "" {
 			k.Title = fmt.Sprintf("PRM%d", i)
+			k.Style = widget.KnobMinMax
+			k.Format = nil
+			k.SetRange(0, 127)
+			continue
 		}
-		k.Format = nil
-		k.SetRange(0, 127)
-		if t == efxTypeStereoEQ {
-			if spec, ok := eqKnobSpecs[key]; ok {
-				k.SetRange(spec.min, spec.max)
-				k.Format = spec.format
-			}
+		title := spec.Name
+		if t == efxTypeSpectrum && i <= len(jv1080.SpectrumBandFreqs) {
+			// SPECTRUM band knobs are labeled with the band's fixed
+			// frequency instead of BANDx
+			title = jv1080.EQFreqName(jv1080.SpectrumBandFreqs[:], i-1)
+		}
+		if spec.Controllable {
+			title = "*" + title
+		}
+		// two-valued parameters render as a 2-way switch instead of a
+		// knob: set its labels from the enum options and restore the
+		// last known wire value
+		if sw, ok := p.efxPrmSw[key]; ok && spec.Kind == jv1080.EFXEnum && len(spec.Options) == 2 {
+			sw.Title = title
+			sw.OffLabel = spec.Options[0]
+			sw.OnLabel = spec.Options[1]
+			sw.Set(spec.FromWire(p.efxWire[key]) != 0)
+		}
+		// enum options that do not fit a knob readout or exceed 6 entries
+		// render as a dropdown instead of a knob: set its options from the
+		// spec and restore the last known wire value (the option index)
+		if dd, ok := p.efxPrmDD[key]; ok && spec.Kind == jv1080.EFXEnum && len(spec.Options) != 2 {
+			dd.Title = title
+			dd.SetOptions(spec.Options)
+			dd.Set(p.efxWire[key])
+		}
+		k.Title = title
+		k.Format = spec.Format
+		switch spec.Kind {
+		case jv1080.EFXPan:
+			k.Style = widget.KnobPan
+		case jv1080.EFXFeedback, jv1080.EFXDev, jv1080.EFXCoarse, jv1080.EFXFINE:
+			k.Style = widget.KnobBipolar
+		default:
+			k.Style = widget.KnobMinMax
+		}
+		umin, umax := spec.UIRange()
+		k.SetRange(umin, umax)
+		k.Set(spec.FromWire(p.efxWire[key]))
+		// keep the EQ curve widgets (STEREO-EQ / SPECTRUM) in sync with the
+		// new type's wire values (efxprm keys, wire units)
+		if p.eq != nil {
+			p.eq.SetByKey(key, p.efxWire[key])
+		}
+		if p.eqSpec != nil {
+			p.eqSpec.SetByKey(key, p.efxWire[key])
 		}
 	}
+	// static labels of the shared EFX line: which PRM each control source
+	// steers for this effect type
+	p.ctrl1Label = jv1080.EFXCtrlTargetName(t, 1)
+	p.ctrl2Label = jv1080.EFXCtrlTargetName(t, 2)
 }
 
 // buildCommon creates the widgets and the COMMON tab sections.
@@ -631,9 +993,6 @@ func (p *patchEditor) buildCommon() {
 		p.addParam(param)
 	}
 	p.addEFXType()
-	efx := numbered("efxprm", 12)
-	efx = append(efx, "efxout", "efxlevel", "efxchorus", "efxreverb",
-		"efxctrl1src", "efxctrl1depth", "efxctrl2src", "efxctrl2depth")
 	// the hold/peak switches get their own line above the control source
 	// dropdowns, which share one line (see the CONTROL special case below)
 	ctrl := []string{"assign", "legato", "bendup", "benddown", "portamento",
@@ -645,7 +1004,7 @@ func (p *patchEditor) buildCommon() {
 		{"NAME", []string{"__name__"}},
 		{"PATCH", []string{"level", "pan", "analogfeel", "octave", "stretch", "priority", "velrange", "tempo"}},
 		{"STRUCT", nil}, // special-cased below: all four controls in one line
-		{"EFX", efx},
+		{"EFX", nil},    // special-cased below: type dropdown, EQ widgets, PRM line, shared line
 		{"CHORUS", []string{"choruslevel", "chorusrate", "chorusdepth", "choruspredelay", "chorusfeedback", "chorusout"}},
 		{"REVERB", []string{"reverbtype", "reverblevel", "reverbtime", "hfdamp", "reverbfeedback"}},
 		{"CONTROL", ctrl},
@@ -654,11 +1013,17 @@ func (p *patchEditor) buildCommon() {
 	for _, d := range defs {
 		var items []item
 		if d.title == "EFX" {
-			// the EFX section starts with the EFX type dropdown, then
-			// (for STEREO-EQ only) the EQ curve widget and its knob line
+			// the EFX section: the EFX type dropdown first, then (for
+			// STEREO-EQ only) the EQ curve widget and its knob line, then
+			// one line with all effect-specific EFXPRM knobs, and finally
+			// the second line with the EFX parameters every effect has
+			// plus the ctrl-target labels: <param1> - CTRL1 SRC -
+			// CTRL1 DEPTH - <param2> - CTRL2 SRC - CTRL2 DEPTH
 			items = append(items, item{kind: itemDD, key: efxTypeKey})
 			items = append(items, item{kind: itemEQ, key: eqKey})
 			items = append(items, item{kind: itemEQKnobs, key: eqKey})
+			items = append(items, item{kind: itemEFXPrms, key: efxPrmLineKey})
+			items = append(items, item{kind: itemEFXShared, key: efxSharedLineKey})
 		}
 		if d.title == "STRUCT" {
 			// all four STRUCT controls in one line: the two pictogram
@@ -685,6 +1050,27 @@ func (p *patchEditor) buildCommon() {
 		secs = append(secs, section{title: d.title, items: items})
 	}
 	p.content[0] = p.ensureAllParams(secs, "common")
+	p.stripSectionTitles(p.content[0])
+	// the shared EFX line's widgets are not individual items; strip the
+	// EFX prefix from their titles too (EFXLEVEL -> LEVEL, ...), then
+	// re-apply the explicit title overrides
+	for _, n := range efxSharedNames {
+		key := commonKey(n)
+		if k, ok := p.knobs[key]; ok {
+			k.Title = stripSectionPrefix("EFX", k.Title)
+		}
+		if d, ok := p.dds[key]; ok {
+			d.Title = stripSectionPrefix("EFX", d.Title)
+		}
+		if sw, ok := p.switches[key]; ok {
+			sw.Title = stripSectionPrefix("EFX", sw.Title)
+		}
+		if t, ok := efxSharedTitles[key]; ok {
+			if k, ok := p.knobs[key]; ok {
+				k.Title = t
+			}
+		}
+	}
 }
 
 // buildTone creates the widgets and the tab sections of one tone.
@@ -766,6 +1152,7 @@ func (p *patchEditor) buildTone(t int) {
 		secs = append(secs, section{title: d.title, items: items})
 	}
 	p.content[t] = p.ensureAllParams(secs, fmt.Sprintf("tone/%d", t))
+	p.stripSectionTitles(p.content[t])
 }
 
 // isEnvPoint reports whether name is an envelope time/level key (t1-t4,
@@ -802,6 +1189,12 @@ func (p *patchEditor) ensureAllParams(secs []section, block string) []section {
 		name := param.Key[strings.LastIndex(param.Key, "/")+1:]
 		if param.Key == nameKey || isEnvPoint(param.Block, name) || isWaveParam(param.Block, name) {
 			continue
+		}
+		if efxPrmSet[param.Key] {
+			continue // rendered by the one-line EFXPRM row of the EFX section
+		}
+		if efxSharedSet[param.Key] {
+			continue // rendered by the shared-params line of the EFX section
 		}
 		if _, ok := p.toggles[param.Key]; ok {
 			continue // already a toggle (e.g. the tone switch)
@@ -1292,9 +1685,42 @@ func (p *patchEditor) layoutItemBody(gtx layout.Context, th *widget.Theme, it it
 		}
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceEnd}.Layout(gtx, kids...)
 	case itemEQ:
+		if p.efxType == efxTypeSpectrum {
+			return p.eqSpec.Layout(gtx, th)
+		}
 		return p.eq.Layout(gtx, th)
 	case itemEQKnobs:
 		return p.layoutEQKnobs(gtx, th)
+	case itemEFXPrms:
+		// one line with all effect-specific EFXPRM widgets of the
+		// current EFX type (unused PRM slots are skipped; two-valued
+		// parameters render as 2-way switches), shrunk to fit
+		var entries []lineEntry
+		specs := jv1080.EFXParamSpecs(p.efxType)
+		for i := 1; i <= 12; i++ {
+			if specs[i-1].Name == "" {
+				continue
+			}
+			key := commonKey(fmt.Sprintf("efxprm%d", i))
+			if p.efxSlotIsSwitch(key) {
+				if sw, ok := p.efxPrmSw[key]; ok {
+					entries = append(entries, lineEntry{sw: sw})
+				}
+				continue
+			}
+			if p.efxSlotIsDropdown(key) {
+				if dd, ok := p.efxPrmDD[key]; ok {
+					entries = append(entries, lineEntry{dd: dd})
+				}
+				continue
+			}
+			if k, ok := p.knobs[key]; ok {
+				entries = append(entries, lineEntry{knob: k})
+			}
+		}
+		return p.layoutLine(gtx, th, entries)
+	case itemEFXShared:
+		return p.layoutEFXShared(gtx, th)
 	case itemWave:
 		// one line: SWITCH toggle, WAVE GRP dropdown, WAVE dropdown
 		t, _ := strconv.Atoi(strings.TrimPrefix(it.key, "patch/temp/tone/"))
@@ -1321,53 +1747,164 @@ func (p *patchEditor) layoutItemBody(gtx layout.Context, th *widget.Theme, it it
 
 // showItem reports whether a section item is rendered for the current EFX
 // type: the EQ curve widget and its knob line only for STEREO-EQ, the
-// generic EFXPRM knobs for every other EFX type.
+// EFXPRM one-liner for every other EFX type; individual EFXPRM knob items
+// are only shown for PRM slots that the type actually uses.
 func (p *patchEditor) showItem(it item) bool {
 	switch it.kind {
-	case itemEQ, itemEQKnobs:
+	case itemEQ:
+		// the curve widget is shown for the two EQ-like types
+		return p.efxType == efxTypeStereoEQ || p.efxType == efxTypeSpectrum
+	case itemEQKnobs:
 		return p.efxType == efxTypeStereoEQ
+	case itemEFXPrms:
+		return p.efxType != efxTypeStereoEQ
 	}
 	if it.kind == itemKnob || it.kind == itemToggle {
 		if efxPrmSet[it.key] {
-			return p.efxType != efxTypeStereoEQ
+			if p.efxType == efxTypeStereoEQ || p.efxSlotIsDropdown(it.key) {
+				return false
+			}
+			spec, ok := p.efxSpec(it.key)
+			return ok && spec.Name != ""
 		}
 	}
 	return true
 }
 
-// layoutEQKnobs lays out the STEREO-EQ knobs in one line below the curve
-// widget, in band order LOW, P1, P2, HIGH (then LEVEL), shrinking the
-// knobs so the whole line fits the available width.
+// lineEntry is one cell of a one-line widget row: a knob, a 2-way switch
+// (toggle), a multi-position switch knob, a dropdown or a static text
+// label.
+type lineEntry struct {
+	knob  *widget.Knob
+	sw    *widget.Toggle
+	sk    *widget.SwitchKnob
+	dd    *widget.Dropdown
+	label string
+}
+
+// layoutEQKnobs lays out the STEREO-EQ widgets in one line below the curve
+// widget, in band order LOW, P1, P2, HIGH (then LEVEL); two-valued
+// parameters (LOW/HI FREQ) render as 2-way switches.
 func (p *patchEditor) layoutEQKnobs(gtx layout.Context, th *widget.Theme) layout.Dimensions {
-	var knobs []*widget.Knob
+	var entries []lineEntry
 	for _, n := range eqPrmOrder {
-		if k, ok := p.knobs[commonKey(n)]; ok {
-			knobs = append(knobs, k)
+		key := commonKey(n)
+		if p.efxSlotIsSwitch(key) {
+			if sw, ok := p.efxPrmSw[key]; ok {
+				entries = append(entries, lineEntry{sw: sw})
+			}
+			continue
+		}
+		if p.efxSlotIsDropdown(key) {
+			if dd, ok := p.efxPrmDD[key]; ok {
+				entries = append(entries, lineEntry{dd: dd})
+			}
+			continue
+		}
+		if k, ok := p.knobs[key]; ok {
+			entries = append(entries, lineEntry{knob: k})
 		}
 	}
-	n := len(knobs)
+	return p.layoutLine(gtx, th, entries)
+}
+
+// layoutLine lays out the given entries in one line, shrinking the
+// knob/switch cells so the whole line fits the available width.
+func (p *patchEditor) layoutLine(gtx layout.Context, th *widget.Theme, entries []lineEntry) layout.Dimensions {
+	const gapDp = 12
+	n := len(entries)
 	if n == 0 {
 		return layout.Dimensions{}
 	}
-	const gapDp = 12
+	fixedDp := 0.0
+	nFlex := 0
+	for _, e := range entries {
+		switch {
+		case e.knob != nil || e.sw != nil || e.sk != nil:
+			nFlex++
+		case e.dd != nil:
+			if e.dd.WidthDp > 0 {
+				fixedDp += float64(e.dd.WidthDp)
+			} else {
+				fixedDp += float64(widget.DropdownWidthDp)
+			}
+		case e.label != "":
+			fixedDp += float64(widget.PixelTextSize(e.label, 1).X) / float64(gtx.Metric.PxPerDp)
+		}
+	}
 	availDp := float64(gtx.Constraints.Max.X) / float64(gtx.Metric.PxPerDp)
 	sizeDp := float64(widget.KnobDp)
-	if w := (availDp - float64(n-1)*gapDp) / float64(n); w < sizeDp {
-		sizeDp = w
+	if nFlex > 0 {
+		if w := (availDp - fixedDp - float64(n-1)*gapDp) / float64(nFlex); w < sizeDp {
+			sizeDp = w
+		}
 	}
-	if sizeDp < 28 { // keep the knobs usable even in a narrow window
+	if sizeDp < 28 { // keep the controls usable even in a narrow window
 		sizeDp = 28
 	}
 	kids := make([]layout.FlexChild, n)
-	for i, k := range knobs {
-		k := k
+	for i, e := range entries {
+		e := e
 		kids[i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Right: unit.Dp(gapDp)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return k.LayoutSize(gtx, th, int(sizeDp))
+				switch {
+				case e.knob != nil:
+					return e.knob.LayoutSize(gtx, th, int(sizeDp))
+				case e.sw != nil || e.sk != nil:
+					cgtx := gtx
+					cgtx.Constraints.Max.X = gtx.Dp(unit.Dp(int(sizeDp)))
+					if e.sw != nil {
+						return e.sw.Layout(cgtx, th)
+					}
+					return e.sk.Layout(cgtx, th)
+				case e.dd != nil:
+					return e.dd.Layout(gtx, th)
+				default:
+					cell := widget.FitCell(gtx, e.label, gtx.Dp(unit.Dp(56)))
+					return widget.DrawPixelText(gtx, e.label, cell)
+				}
 			})
 		})
 	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceEnd}.Layout(gtx, kids...)
+}
+
+// layoutEFXShared lays out the second line of the EFX section in one
+// single row: the EFX parameters every effect has (efxSharedNames, knobs
+// shrunk to fit + CTRL SRC dropdowns at compact width), interleaved with
+// the static ctrl-target labels:
+//
+//	<param1> - CTRL1 SRC - CTRL1 DEPTH - <param2> - CTRL2 SRC - CTRL2 DEPTH
+//
+// where <param1>/<param2> name the effect parameters that EFX Control
+// Source 1/2 steer for the current EFX type (p.ctrl1Label/p.ctrl2Label).
+func (p *patchEditor) layoutEFXShared(gtx layout.Context, th *widget.Theme) layout.Dimensions {
+	var entries []lineEntry
+	for _, n := range efxSharedNames {
+		key := commonKey(n)
+		switch {
+		case key == commonKey("efxctrl1src"):
+			entries = append(entries, lineEntry{label: p.ctrl1Label}, lineEntry{dd: p.dds[key]})
+		case key == commonKey("efxctrl2src"):
+			entries = append(entries, lineEntry{label: p.ctrl2Label}, lineEntry{dd: p.dds[key]})
+		default:
+			if k, ok := p.knobs[key]; ok {
+				entries = append(entries, lineEntry{knob: k})
+			} else if d, ok := p.dds[key]; ok {
+				entries = append(entries, lineEntry{dd: d})
+			} else if sw, ok := p.switches[key]; ok {
+				entries = append(entries, lineEntry{sk: sw})
+			}
+		}
+	}
+	// hand the viewport geometry to the CTRL SRC dropdowns so their open
+	// lists pick a direction and cap their height
+	for _, e := range entries {
+		if e.dd != nil {
+			e.dd.ViewH, e.dd.TopY = p.viewH, p.itemTop[efxSharedLineKey]
+		}
+	}
+	return p.layoutLine(gtx, th, entries)
 }
 
 // dirty reports whether the user changed the current patch since it was
@@ -1446,6 +1983,35 @@ func (p *patchEditor) applyParam(key string, value any) {
 		}
 		return
 	}
+	if efxPrmSet[key] {
+		// EFXPRM device update: a wire byte; the slot renders as a 2-way
+		// switch or a knob depending on the current type's spec
+		wire := asKnobValue(value)
+		p.efxWire[key] = wire
+		spec, _ := p.efxSpec(key)
+		ui := spec.FromWire(wire)
+		// the knob stays in sync even while the slot renders as a switch
+		// or dropdown, so switching EFX type restores the right value
+		if k, ok := p.knobs[key]; ok {
+			k.Set(ui)
+		}
+		if p.efxSlotIsSwitch(key) {
+			if sw, ok := p.efxPrmSw[key]; ok {
+				sw.Set(ui != 0)
+			}
+		} else if p.efxSlotIsDropdown(key) {
+			if dd, ok := p.efxPrmDD[key]; ok {
+				dd.Set(wire) // enum: wire value = option index
+			}
+		}
+		if p.eq != nil {
+			p.eq.SetByKey(key, wire)
+		}
+		if p.eqSpec != nil {
+			p.eqSpec.SetByKey(key, wire)
+		}
+		return
+	}
 	if sw, ok := p.switches[key]; ok {
 		if n, ok := asInt(value); ok {
 			sw.Set(n)
@@ -1478,9 +2044,12 @@ func (p *patchEditor) applyParam(key string, value any) {
 	if k, ok := p.knobs[key]; ok {
 		v := asKnobValue(value)
 		k.Set(v)
-		// mirror device updates into the EQ curve widget (efxprm keys)
+		// mirror device updates into the EQ curve widgets (efxprm keys, wire units)
 		if p.eq != nil {
 			p.eq.SetByKey(key, v)
+		}
+		if p.eqSpec != nil {
+			p.eqSpec.SetByKey(key, v)
 		}
 		return
 	}

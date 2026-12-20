@@ -82,5 +82,6 @@ func main() {
 		a.SetDevice(jv1080.NewClient(dev, uint8(id)))
 	}
 
-	a.Main("JV-1080 Patch Editor", unit.Dp(780), unit.Dp(620))
+	// width doubled vs. the original 780; height is the doubled 1240 reduced by 1/3
+	a.Main("JV-1080 Patch Editor", unit.Dp(1560), unit.Dp(1240*2/3))
 }

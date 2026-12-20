@@ -50,6 +50,13 @@ type CurvePoint struct {
 	// logarithmically between the first and last factor. Empty means a
 	// linear mapping of the wire value.
 	QTicks []float64
+
+	// FixedX locks the point to a fixed x position on the display axis
+	// (XDisp, e.g. the fixed center frequency of a SPECTRUM band): the
+	// point then only moves up/down in y. XKey should be "" for such
+	// points.
+	FixedX bool
+	XDisp  float64 // display x value (e.g. Hz) of a FixedX point
 }
 
 // Curve is a generic multi-point curve editor in the style of Envelope: a
@@ -247,6 +254,9 @@ func (c *Curve) axisNorm(disp float64) float64 {
 func (c *Curve) normX(i, v int) float64 {
 	x0, _ := c.pointXRange(i)
 	p := c.Points[i]
+	if p.FixedX {
+		return util.Clamp(c.axisNorm(p.XDisp), 0, 1)
+	}
 	if len(p.XTicks) > 0 {
 		idx := util.Clamp(v-x0, 0, len(p.XTicks)-1)
 		return c.axisNorm(p.XTicks[idx])
@@ -728,14 +738,17 @@ func (c *Curve) dragBy(i int, dx, dy float32, iw, ih float32) {
 	c.accX += dx / iw
 	c.accY += -dy / ih
 	// free movement in x (like the knobs allow): clamped only to the axis;
-	// the curve is drawn in x-sorted order, so points may cross
-	nx := util.Clamp(c.normX(i, c.startX)+float64(c.accX), 0, 1)
+	// the curve is drawn in x-sorted order, so points may cross. FixedX
+	// points (e.g. SPECTRUM bands) only move in y.
 	ny := util.Clamp(c.normY(c.startY)+float64(c.accY), 0, 1)
-	x := c.denormX(i, nx)
 	y := c.denormY(ny)
-	if x != c.xs[i] {
-		c.xs[i] = x
-		c.emit(c.Points[i].XKey, x)
+	if !c.Points[i].FixedX {
+		nx := util.Clamp(c.normX(i, c.startX)+float64(c.accX), 0, 1)
+		x := c.denormX(i, nx)
+		if x != c.xs[i] {
+			c.xs[i] = x
+			c.emit(c.Points[i].XKey, x)
+		}
 	}
 	if y != c.ys[i] {
 		c.ys[i] = y
