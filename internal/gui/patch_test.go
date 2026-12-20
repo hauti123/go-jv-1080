@@ -431,21 +431,48 @@ func TestStructDropdownsWithPictograms(t *testing.T) {
 			t.Errorf("%q value after applyParam = %d, want 7", key, dd.Value())
 		}
 	}
-	// the STRUCT section references the dropdowns as itemDD
+	// the STRUCT section holds all four controls in one itemStructRow line
 	var structSec section
 	for _, sec := range p.content[0] {
 		if sec.title == "STRUCT" {
 			structSec = sec
 		}
 	}
-	ddItems := 0
-	for _, it := range structSec.items {
-		if it.kind == itemDD && (it.key == "patch/temp/common/struct12" || it.key == "patch/temp/common/struct34") {
-			ddItems++
+	if len(structSec.items) != 1 || structSec.items[0].kind != itemStructRow {
+		t.Fatalf("STRUCT section items = %+v, want one itemStructRow", structSec.items)
+	}
+	wantKeys := []string{
+		"patch/temp/common/struct12", "patch/temp/common/booster12",
+		"patch/temp/common/struct34", "patch/temp/common/booster34",
+	}
+	gotKeys := structSec.items[0].keys
+	if len(gotKeys) != len(wantKeys) {
+		t.Fatalf("struct row keys = %v, want %v", gotKeys, wantKeys)
+	}
+	for i, k := range wantKeys {
+		if gotKeys[i] != k {
+			t.Errorf("struct row keys = %v, want %v", gotKeys, wantKeys)
+			break
 		}
 	}
-	if ddItems != 2 {
-		t.Errorf("STRUCT section has %d struct dropdown items, want 2: %+v", ddItems, structSec.items)
+}
+
+// TestBoosterKnobsShowDB pins the booster knob readout: wire values 0-3 are
+// displayed as 0 / +6 / +12 / +18 dB.
+func TestBoosterKnobsShowDB(t *testing.T) {
+	p, _ := newTestEditor()
+	want := []string{"0", "+6", "+12", "+18"}
+	for _, key := range []string{"patch/temp/common/booster12", "patch/temp/common/booster34"} {
+		k, ok := p.knobs[key]
+		if !ok {
+			t.Fatalf("no knob for %q", key)
+		}
+		for v, w := range want {
+			k.Set(v)
+			if got := k.Display(); got != w {
+				t.Errorf("%q Set(%d).Display() = %q, want %q", key, v, got, w)
+			}
+		}
 	}
 }
 

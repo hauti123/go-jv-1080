@@ -16,13 +16,26 @@ import (
 
 // Pictogram is a tone-structure diagram loaded from an SVG file
 // (doc/tone-struct/structure-NN.svg): a vector scene of rects, lines with
-// arrowheads and text labels, normalized to its content bounds (W x H).
-// DrawPictogram scales it into any target rectangle.
+// arrowheads and text labels, kept in SVG document order and normalized to
+// its content bounds (W x H). DrawPictogram scales it into any target
+// rectangle.
 type Pictogram struct {
 	W, H  float32
-	Rects []picRect
-	Lines []picLine
-	Texts []picText
+	Elems []picElem
+}
+
+// element kinds of a pictogram scene
+const (
+	picElemRect = iota
+	picElemLine
+	picElemText
+)
+
+type picElem struct {
+	kind int
+	rect picRect
+	line picLine
+	text picText
 }
 
 type picRect struct {
@@ -34,11 +47,6 @@ type picRect struct {
 type picLine struct {
 	X1, Y1, X2, Y2, W float32
 	Stroke            color.NRGBA
-	Arrow             bool     // draw the "arr" marker head at (X2, Y2)
-	arrowTip          float32  // marker geometry in scene units (incl. stroke width)
-	arrowBack         float32
-	arrowHalf         float32
-	arrowFill         color.NRGBA
 }
 
 type picText struct {
@@ -47,6 +55,38 @@ type picText struct {
 	Anchor     string // text-anchor
 	S          string
 	Fill       color.NRGBA
+}
+
+// Rects/Lines/Texts return the scene elements of one kind (for tests and
+// inspection), in document order.
+func (p Pictogram) Rects() []picRect {
+	var out []picRect
+	for _, e := range p.Elems {
+		if e.kind == picElemRect {
+			out = append(out, e.rect)
+		}
+	}
+	return out
+}
+
+func (p Pictogram) Lines() []picLine {
+	var out []picLine
+	for _, e := range p.Elems {
+		if e.kind == picElemLine {
+			out = append(out, e.line)
+		}
+	}
+	return out
+}
+
+func (p Pictogram) Texts() []picText {
+	var out []picText
+	for _, e := range p.Elems {
+		if e.kind == picElemText {
+			out = append(out, e.text)
+		}
+	}
+	return out
 }
 
 // Aspect returns the width/height ratio of the pictogram, used to size it
@@ -58,7 +98,7 @@ func (p Pictogram) Aspect() float32 {
 	return p.W / p.H
 }
 
-// picPad is the padding around a pictogram on its white card.
+// picPad is the padding around a pictogram inside its dropdown box/row.
 const picPad = 2
 
 // picSize returns the pictogram size that fits into availH px height and
@@ -72,31 +112,12 @@ func picSize(aspect float32, availH, maxW int) (w, h int) {
 	return w, h
 }
 
-// drawPicCard draws the pictogram centered on a white card with a dark
-// border — the look of the doc SVGs (dark lines on a white background),
-// readable on the dark panel and on the lit selection bar alike.
-func drawPicCard(gtx layout.Context, x, y, w, h int, p *Pictogram) {
-	fillRect(gtx, float32(x), float32(y), float32(w), float32(h), rgb(0xFFFFFF))
-	strokeRect(gtx, float32(x), float32(y), float32(w), float32(h), 2, rgb(0x1a1a1a))
-	DrawPictogram(gtx, p, float32(x+picPad), float32(y+picPad), float32(w-2*picPad), float32(h-2*picPad), rgb(0x1a1a1a), rgb(0xFFFFFF))
-}
-
-// mapPictogramColor maps an SVG color to fg (dark colors) or bg (light
-// colors) by luminance, so the diagram stays visible on the dark MK-II panel
-// and inverts correctly on the lit selection bar.
-func mapPictogramColor(c color.NRGBA, fg, bg color.NRGBA) color.NRGBA {
-	lum := 0.299*float64(c.R) + 0.587*float64(c.G) + 0.114*float64(c.B)
-	if lum < 128 {
-		return fg
-	}
-	return bg
-}
-
 // DrawPictogram draws p scaled to fit into the rectangle (x, y, w, h),
-// centered. Dark SVG colors are drawn with fg, light ones with bg (see
-// mapPictogramColor). Text labels are only drawn when they stay legible at
-// the target size.
-func DrawPictogram(gtx layout.Context, p *Pictogram, x, y, w, h float32, fg, bg color.NRGBA) {
+// centered. Elements are drawn in SVG document order with their own colors
+// (the stylesheet's --foreground/--background are overridden to the UI
+// palette at load time, see mustLoadToneStructPictograms). Text labels are
+// only drawn when they stay legible at the target size.
+func DrawPictogram(gtx layout.Context, p *Pictogram, x, y, w, h float32) {
 	if p.W <= 0 || p.H <= 0 {
 		return
 	}
@@ -106,51 +127,35 @@ func DrawPictogram(gtx layout.Context, p *Pictogram, x, y, w, h float32, fg, bg 
 	}
 	ox := x + (w-p.W*s)/2
 	oy := y + (h-p.H*s)/2
-	// lines first, so the boxes paint over the line ends
-	for _, ln := range p.Lines {
-		p1 := f32.Pt(ox+ln.X1*s, oy+ln.Y1*s)
-		p2 := f32.Pt(ox+ln.X2*s, oy+ln.Y2*s)
-		col := mapPictogramColor(ln.Stroke, fg, bg)
-		strokeLine(gtx, p1, p2, max(1, ln.W*s), col)
-		if ln.Arrow {
-			dx, dy := p2.X-p1.X, p2.Y-p1.Y
-			n := float32(math.Hypot(float64(dx), float64(dy)))
-			if n == 0 {
-				continue
+	for _, e := range p.Elems {
+		switch e.kind {
+		case picElemLine:
+			// plain lines, no arrowheads
+			ln := e.line
+			strokeLine(gtx, f32.Pt(ox+ln.X1*s, oy+ln.Y1*s), f32.Pt(ox+ln.X2*s, oy+ln.Y2*s), max(1, ln.W*s), ln.Stroke)
+		case picElemRect:
+			r := e.rect
+			rx, ry := ox+r.X*s, oy+r.Y*s
+			rw, rh := r.W*s, r.H*s
+			fillRect(gtx, rx, ry, rw, rh, r.Fill)
+			strokeRect(gtx, rx, ry, rw, rh, int(max(1, r.RX*s)), r.Stroke)
+		case picElemText:
+			t := e.text
+			fs := t.Size * s
+			if fs < 6 {
+				continue // too small to stay legible
 			}
-			ux, uy := dx/n, dy/n // along the line
-			px, py := -uy, ux     // perpendicular
-			tip := float32(ln.arrowTip) * s
-			back := float32(ln.arrowBack) * s
-			half := float32(ln.arrowHalf) * s
-			fillPolygon(gtx, []f32.Point{
-				f32.Pt(p2.X+ux*tip, p2.Y+uy*tip),
-				f32.Pt(p2.X-ux*back+px*half, p2.Y-uy*back+py*half),
-				f32.Pt(p2.X-ux*back-px*half, p2.Y-uy*back-py*half),
-			}, mapPictogramColor(ln.arrowFill, fg, bg))
+			cell := max(1, int(fs/7+0.5))
+			tw := PixelTextSize(t.S, cell).X
+			tx := ox + t.X*s
+			if t.Anchor == "middle" {
+				tx -= float32(tw) / 2
+			}
+			ty := oy + t.Y*s - fs*0.7 // approximate baseline
+			Offset(gtx, int(tx), int(ty), func() {
+				DrawPixelTextColor(gtx, t.S, cell, t.Fill, color.NRGBA{})
+			})
 		}
-	}
-	for _, r := range p.Rects {
-		rx, ry := ox+r.X*s, oy+r.Y*s
-		rw, rh := r.W*s, r.H*s
-		fillRect(gtx, rx, ry, rw, rh, mapPictogramColor(r.Fill, fg, bg))
-		strokeRect(gtx, rx, ry, rw, rh, int(max(1, r.RX*s)), mapPictogramColor(r.Stroke, fg, bg))
-	}
-	for _, t := range p.Texts {
-		fs := t.Size * s
-		if fs < 6 {
-			continue // too small to stay legible
-		}
-		cell := max(1, int(fs/7+0.5))
-		tw := PixelTextSize(t.S, cell).X
-		tx := ox + t.X*s
-		if t.Anchor == "middle" {
-			tx -= float32(tw) / 2
-		}
-		ty := oy + t.Y*s - fs*0.7 // approximate baseline
-		Offset(gtx, int(tx), int(ty), func() {
-			DrawPixelTextColor(gtx, t.S, cell, mapPictogramColor(t.Fill, fg, bg), color.NRGBA{})
-		})
 	}
 }
 
@@ -170,6 +175,18 @@ func mustLoadToneStructPictograms() []Pictogram {
 		panic(fmt.Sprintf("tone-struct grid.css: %v", err))
 	}
 	css := parseCSS(string(cssData))
+	// adopt the diagram to the UI look: swap the stylesheet's foreground and
+	// background so the boxes (bounding and diagram boxes) are black with
+	// green outlines/lines/font (the MK-II LED palette) instead of the doc's
+	// light-on-dark; the box labels' literal #000 fill is rerouted to
+	// --background so the font turns green as well. The font is halved so it
+	// fits the 20px-high boxes.
+	css.root["--foreground"] = "#000000"
+	css.root["--background"] = fmt.Sprintf("#%06X", ledLit)
+	css.root["--font-size"] = "7px"
+	if lbl, ok := css.classes["boxlabel"]; ok {
+		lbl["fill"] = "var(--background)"
+	}
 	out := make([]Pictogram, 10)
 	for i := range out {
 		name := fmt.Sprintf("structure-%02d.svg", i+1)
@@ -419,64 +436,46 @@ func hexColor(s string, vars map[string]string) color.NRGBA {
 
 // --- minimal SVG parsing (the elements used by the tone-struct diagrams) ---
 
-type svgDoc struct {
-	Defs   []svgDefs `xml:"defs"`
-	Groups []svgG    `xml:"g"`
+// xmlNode is a generic XML tree node (the diagrams are flat: svg > defs/g >
+// rect|text|line, marker > path).
+type xmlNode struct {
+	XMLName  xml.Name
+	Attrs    []xml.Attr `xml:",any,attr"`
+	Children []xmlNode  `xml:",any"`
+	Text     string     `xml:",chardata"`
 }
 
-type svgDefs struct {
-	Markers []svgMarker `xml:"marker"`
+func attr(n xmlNode, name string) string {
+	for _, a := range n.Attrs {
+		if a.Name.Local == name {
+			return a.Value
+		}
+	}
+	return ""
 }
 
-type svgMarker struct {
-	ID           string `xml:"id,attr"`
-	ViewBox      string `xml:"viewBox,attr"`
-	RefX         string `xml:"refX,attr"`
-	RefY         string `xml:"refY,attr"`
-	MarkerWidth  string `xml:"markerWidth,attr"`
-	MarkerHeight string `xml:"markerHeight,attr"`
-	Paths        []struct {
-		D    string `xml:"d,attr"`
-		Fill string `xml:"fill,attr"`
-	} `xml:"path"`
-}
-
-type svgG struct {
-	Rects []struct {
-		Class string `xml:"class,attr"`
-	} `xml:"rect"`
-	Texts []struct {
-		Class string `xml:"class,attr"`
-		Text  string `xml:",chardata"`
-	} `xml:"text"`
-	Lines []struct {
-		Class string `xml:"class,attr"`
-		LsX1  string `xml:"ls-x1,attr"`
-		LsY1  string `xml:"ls-y1,attr"`
-		LsX2  string `xml:"ls-x2,attr"`
-		LsY2  string `xml:"ls-y2,attr"`
-	} `xml:"line"`
+// findAll returns all descendant elements with the given local name.
+func findAll(n xmlNode, local string) []xmlNode {
+	var out []xmlNode
+	if n.XMLName.Local == local {
+		out = append(out, n)
+	}
+	for _, c := range n.Children {
+		out = append(out, findAll(c, local)...)
+	}
+	return out
 }
 
 // parsePictogram parses one structure SVG into a scene normalized to its
-// content bounds. The line coordinates live in ls-x1..ls-y2 attributes as
-// CSS variable references (e.g. "--e1x"), which line.js resolves in the
-// browser via the grid.css custom properties; here they are evaluated with
-// the same stylesheet.
+// content bounds, keeping the SVG document order (so e.g. the bounding-box
+// rect behind the diagram does not cover the lines). The line coordinates
+// live in ls-x1..ls-y2 attributes as CSS variable references (e.g. "--e1x"),
+// which line.js resolves in the browser via the grid.css custom properties;
+// here they are evaluated with the same stylesheet.
 func parsePictogram(data []byte, css *cssFile) (Pictogram, error) {
-	var doc svgDoc
-	if err := xml.Unmarshal(data, &doc); err != nil {
+	var root xmlNode
+	if err := xml.Unmarshal(data, &root); err != nil {
 		return Pictogram{}, err
-	}
-	// the "arr" marker (defined but never referenced by marker-end in the
-	// SVGs) is applied to every .arrow line, as intended
-	var mark *svgMarker
-	for i := range doc.Defs {
-		for j := range doc.Defs[i].Markers {
-			if doc.Defs[i].Markers[j].ID == "arr" {
-				mark = &doc.Defs[i].Markers[j]
-			}
-		}
 	}
 	var p Pictogram
 	minX, minY := math.Inf(1), math.Inf(1)
@@ -485,88 +484,73 @@ func parsePictogram(data []byte, css *cssFile) (Pictogram, error) {
 		minX, minY = math.Min(minX, x0), math.Min(minY, y0)
 		maxX, maxY = math.Max(maxX, x1), math.Max(maxY, y1)
 	}
-	for _, g := range doc.Groups {
-		for _, r := range g.Rects {
-			// every element of the SVG is rendered as-is, including the
-			// type tab (type-box + typelabel) and the bounding-box frame
-			props, vars := css.props(r.Class)
-			x := cssEval(props["x"], vars)
-			y := cssEval(props["y"], vars)
-			w := cssEval(props["width"], vars)
-			h := cssEval(props["height"], vars)
-			p.Rects = append(p.Rects, picRect{
-				Class: r.Class,
-				X:     float32(x), Y: float32(y), W: float32(w), H: float32(h),
-				RX: float32(cssEval(props["rx"], vars)),
-				SW: float32(cssEval(props["stroke-width"], vars)),
-				Fill:   hexColor(props["fill"], vars),
-				Stroke: hexColor(props["stroke"], vars),
-			})
-			bump(x, y, x+w, y+h)
-		}
-		for _, ln := range g.Lines {
-			props, vars := css.props(ln.Class)
-			// ls-* attributes hold a bare custom property name ("--e1x")
-			x1 := cssEval("var("+ln.LsX1+")", vars)
-			y1 := cssEval("var("+ln.LsY1+")", vars)
-			x2 := cssEval("var("+ln.LsX2+")", vars)
-			y2 := cssEval("var("+ln.LsY2+")", vars)
-			sw := cssEval(props["stroke-width"], vars)
-			pl := picLine{
-				X1: float32(x1), Y1: float32(y1), X2: float32(x2), Y2: float32(y2),
-				W: float32(sw), Stroke: hexColor(props["stroke"], vars),
-				Arrow: strings.Contains(ln.Class, "arrow") && mark != nil,
-			}
-			if pl.Arrow {
-				// marker geometry: viewBox scaled into markerWidth/Height
-				// stroke-width units, anchored at (refX, refY); the marker
-				// path is a triangle spanning the viewBox
-				vb := strings.Fields(mark.ViewBox) // "0 0 10 10"
-				vbW := atof(vb[2])
-				refX := atof(mark.RefX)
-				refY := atof(mark.RefY)
-				mw := atof(mark.MarkerWidth)
-				m := mw / vbW * sw
-				pl.arrowTip = float32((vbW - refX) * m)
-				pl.arrowBack = float32(refX * m)
-				pl.arrowHalf = float32(refY * m)
-				if len(mark.Paths) > 0 {
-					pl.arrowFill = hexColor(mark.Paths[0].Fill, css.root)
+	for _, g := range findAll(root, "g") {
+		for _, n := range g.Children {
+			class := attr(n, "class")
+			switch n.XMLName.Local {
+			case "rect":
+				props, vars := css.props(class)
+				x := cssEval(props["x"], vars)
+				y := cssEval(props["y"], vars)
+				w := cssEval(props["width"], vars)
+				h := cssEval(props["height"], vars)
+				r := picRect{
+					Class: class,
+					X:     float32(x), Y: float32(y), W: float32(w), H: float32(h),
+					RX: float32(cssEval(props["rx"], vars)),
+					SW: float32(cssEval(props["stroke-width"], vars)),
+					Fill:   hexColor(props["fill"], vars),
+					Stroke: hexColor(props["stroke"], vars),
 				}
+				p.Elems = append(p.Elems, picElem{kind: picElemRect, rect: r})
+				bump(x, y, x+w, y+h)
+			case "line":
+				props, vars := css.props(class)
+				// ls-* attributes hold a bare custom property name ("--e1x")
+				x1 := cssEval("var("+attr(n, "ls-x1")+")", vars)
+				y1 := cssEval("var("+attr(n, "ls-y1")+")", vars)
+				x2 := cssEval("var("+attr(n, "ls-x2")+")", vars)
+				y2 := cssEval("var("+attr(n, "ls-y2")+")", vars)
+				sw := cssEval(props["stroke-width"], vars)
+				ln := picLine{
+					X1: float32(x1), Y1: float32(y1), X2: float32(x2), Y2: float32(y2),
+					W: float32(sw), Stroke: hexColor(props["stroke"], vars),
+				}
+				p.Elems = append(p.Elems, picElem{kind: picElemLine, line: ln})
+				bump(x1, y1, x2, y2)
+			case "text":
+				props, vars := css.props(class)
+				tx, ty := parseTranslate(props["transform"], vars)
+				size := cssEval(props["font-size"], vars)
+				t := picText{
+					Class: class,
+					X:     float32(tx), Y: float32(ty), Size: float32(size),
+					Anchor: props["text-anchor"], S: strings.TrimSpace(n.Text),
+					Fill: hexColor(props["fill"], vars),
+				}
+				p.Elems = append(p.Elems, picElem{kind: picElemText, text: t})
+				bump(tx, ty-size, tx, ty)
 			}
-			p.Lines = append(p.Lines, pl)
-			bump(x1, y1, x2, y2)
-		}
-		for _, t := range g.Texts {
-			props, vars := css.props(t.Class)
-			tx, ty := parseTranslate(props["transform"], vars)
-			size := cssEval(props["font-size"], vars)
-			p.Texts = append(p.Texts, picText{
-				Class: t.Class,
-				X:     float32(tx), Y: float32(ty), Size: float32(size),
-				Anchor: props["text-anchor"], S: strings.TrimSpace(t.Text),
-				Fill: hexColor(props["fill"], vars),
-			})
-			bump(tx, ty-size, tx, ty)
 		}
 	}
 	if math.IsInf(minX, 1) {
 		return Pictogram{}, fmt.Errorf("no drawable elements")
 	}
 	// normalize to the content bounds
-	for i := range p.Rects {
-		p.Rects[i].X -= float32(minX)
-		p.Rects[i].Y -= float32(minY)
-	}
-	for i := range p.Lines {
-		p.Lines[i].X1 -= float32(minX)
-		p.Lines[i].Y1 -= float32(minY)
-		p.Lines[i].X2 -= float32(minX)
-		p.Lines[i].Y2 -= float32(minY)
-	}
-	for i := range p.Texts {
-		p.Texts[i].X -= float32(minX)
-		p.Texts[i].Y -= float32(minY)
+	for i := range p.Elems {
+		switch p.Elems[i].kind {
+		case picElemRect:
+			p.Elems[i].rect.X -= float32(minX)
+			p.Elems[i].rect.Y -= float32(minY)
+		case picElemLine:
+			p.Elems[i].line.X1 -= float32(minX)
+			p.Elems[i].line.Y1 -= float32(minY)
+			p.Elems[i].line.X2 -= float32(minX)
+			p.Elems[i].line.Y2 -= float32(minY)
+		case picElemText:
+			p.Elems[i].text.X -= float32(minX)
+			p.Elems[i].text.Y -= float32(minY)
+		}
 	}
 	p.W = float32(maxX - minX)
 	p.H = float32(maxY - minY)
@@ -594,10 +578,25 @@ func parseTranslate(transform string, vars map[string]string) (float64, float64)
 	return x, y
 }
 
-func atof(s string) float64 {
-	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
-	if err != nil {
-		return 0
+// RelabelToneLabels returns a copy of pics with the tone numbers in the box
+// labels shifted to the given first tone of the pair: for firstTone 3 the
+// labels read "WG 3"/"TVF 3"/"TVA 3" and "WG 4"/"TVF 4"/"TVA 4" instead of
+// "... 1"/"... 2" (the STRUCT 34 dropdown shows the tones 3&4 diagram). The
+// typelabel ("TYPE n") is not a box label and stays unchanged.
+func RelabelToneLabels(pics []Pictogram, firstTone int) []Pictogram {
+	out := make([]Pictogram, len(pics))
+	for i, p := range pics {
+		np := Pictogram{W: p.W, H: p.H, Elems: make([]picElem, len(p.Elems))}
+		for j, e := range p.Elems {
+			if e.kind == picElemText && strings.Contains(e.text.Class, "boxlabel") {
+				s := e.text.S
+				s = strings.ReplaceAll(s, " 1", fmt.Sprintf(" %d", firstTone))
+				s = strings.ReplaceAll(s, " 2", fmt.Sprintf(" %d", firstTone+1))
+				e.text.S = s
+			}
+			np.Elems[j] = e
+		}
+		out[i] = np
 	}
-	return v
+	return out
 }
