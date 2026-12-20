@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="870" height="210" viewBox="0 0 870 210" xmlns:c2pa="http://c2pa.org/manifest">
+
+  <link xmlns="http://www.w3.org/1999/xhtml"
+        rel="stylesheet"
+        href="grid.css"
+        type="text/css"/>
+
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10 " refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#1a1a1a"/>
+    </marker>
+  </defs>
+
+  <g>
+    <rect class="type-box" />
+    <text class="typelabel">TYPE 1</text>
+    <rect class="bounding-box" />
+
+    <rect class="box br1 bc1"/>
+    <text class="boxlabel tr1 tc1">WG 1</text>
+    <rect class="box br1 bcm"/>
+    <text class="boxlabel tr1 tcm">TVF 1</text>
+    <rect class="box br1 bc6"/>
+    <text class="boxlabel tr1 tc6">TVA 1</text>
+
+    <rect class="box br2 bc1"/>
+    <text class="boxlabel tr2 tc1">WG 2</text>
+    <rect class="box br2 bcm"/>
+    <text class="boxlabel tr2 tcm">TVF 2</text>
+    <rect class="box br2 bc6"/>
+    <text class="boxlabel tr2 tc6">TVA 2</text>
+
+    <line class="arrow" ls-x1="--e1x" ls-y1="--m1y" ls-x2="--smx" ls-y2="--m1y" />
+    <line class="arrow" ls-x1="--emx" ls-y1="--m1y" ls-x2="--s6x" ls-y2="--m1y" />
+    <line class="arrow" ls-x1="--e1x" ls-y1="--m2y" ls-x2="--smx" ls-y2="--m2y" />
+    <line class="arrow" ls-x1="--emx" ls-y1="--m2y" ls-x2="--s6x" ls-y2="--m2y" />
+  </g>
+
+  <script href="line.js"/>
+</svg>

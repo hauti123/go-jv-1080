@@ -1,0 +1,21 @@
+
+/*
+.text {
+  transform: translate(var(--x), var(--y));
+  font-family: "Helvetica, Arial, sans-serif";
+  font-size: "14";
+  text-anchor: "middle";
+  fill: "#000";
+}
+
+.tc1 { --x: 60px; }
+.tc2 { --x: 210px; }
+.tc3 { --x: 360px; }
+.tc4 { --x: 510px; }
+.tc5 { --x: 660px; }
+.tc6 { --x: 810px; }
+
+
+.tr1 { --y: 75px; }
+.tr2 { --y: 155px; }
+*/

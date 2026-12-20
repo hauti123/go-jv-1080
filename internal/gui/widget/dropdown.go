@@ -38,6 +38,13 @@ type Dropdown struct {
 	Options []string // entries of the list
 	WidthDp int      // optional box width override in dp; 0 = default ddWidthDp (packs dropdowns into a one-line parameter row)
 
+	// Pictograms optionally holds one pictogram per option (same length as
+	// Options, e.g. ToneStructPictograms for the tone structure). When set,
+	// the box and the (taller, ddRowPicDp) open list rows show only the
+	// entry's pictogram (no text) and the box is wider (ddWidthPicDp).
+	// A length mismatch disables pictograms.
+	Pictograms []Pictogram
+
 	value      int  // selected index
 	open       bool // list is open
 	up         bool // open towards the top (not enough space below)
@@ -67,15 +74,22 @@ type Dropdown struct {
 type ddTag struct{ idx int }
 
 const (
-	ddWidthDp  = 260 // nominal width of the box
-	ddButtonDp = 22  // height of the box
-	ddRowDp    = 16  // height of one list row
-	ddListDp   = 168 // max height of the open list
+	ddWidthDp     = 260 // nominal width of the box
+	ddWidthPicDp  = 368 // width of the box when the options have pictograms (wide enough for the SVG at full height)
+	ddButtonDp    = 22  // height of the box
+	ddButtonPicDp = 82  // height of the box when the options have pictograms (same as the list rows)
+	ddRowDp       = 16  // height of one list row
+	ddRowPicDp    = 82  // height of one list row when the options have pictograms
+	ddListDp      = 168 // max height of the open list
 )
 
 // DropdownWidthDp is the nominal width of the dropdown box, exported so
 // the app layer can place several dropdowns side by side at full width.
 const DropdownWidthDp = ddWidthDp
+
+// DropdownPicWidthDp is the width of a dropdown box with pictograms,
+// exported for the app layer (same purpose as DropdownWidthDp).
+const DropdownPicWidthDp = ddWidthPicDp
 
 // NewDropdown returns a dropdown with the given title, device parameter
 // key and options, initially closed with the first entry selected.
@@ -118,16 +132,38 @@ func (d *Dropdown) choose(i int) {
 	}
 }
 
+// hasPics reports whether the options are drawn with their pictograms.
+func (d *Dropdown) hasPics() bool {
+	return len(d.Pictograms) > 0 && len(d.Pictograms) == len(d.Options)
+}
+
+// rowH returns the height of one list row: taller when pictograms are shown.
+func (d *Dropdown) rowH(gtx layout.Context) int {
+	if d.hasPics() {
+		return gtx.Dp(ddRowPicDp)
+	}
+	return gtx.Dp(ddRowDp)
+}
+
+// buttonH returns the height of the box: taller when pictograms are shown.
+func (d *Dropdown) buttonH(gtx layout.Context) int {
+	if d.hasPics() {
+		return gtx.Dp(ddButtonPicDp)
+	}
+	return gtx.Dp(ddButtonDp)
+}
+
 // openGeometry decides the direction and height of the open list: towards
 // the top when there is not enough space below the box (ViewH/TopY), with
 // the height capped to the available space so the list is never cut off at
 // the window edge.
 func (d *Dropdown) openGeometry(gtx layout.Context, boxTotal int) (up bool, lh int) {
 	lh = gtx.Dp(ddListDp)
+	rowH := d.rowH(gtx)
 	if d.ViewH > 0 {
 		spaceBelow := d.ViewH - d.TopY - boxTotal
 		needed := lh
-		if rows := len(d.Options) * gtx.Dp(ddRowDp); rows < needed {
+		if rows := len(d.Options) * rowH; rows < needed {
 			needed = rows
 		}
 		if spaceBelow < needed && d.TopY > spaceBelow {
@@ -143,8 +179,8 @@ func (d *Dropdown) openGeometry(gtx layout.Context, boxTotal int) (up bool, lh i
 	} else if rem := gtx.Constraints.Max.Y - boxTotal; rem > 0 && lh > rem {
 		lh = rem
 	}
-	if lh < gtx.Dp(ddRowDp) {
-		lh = gtx.Dp(ddRowDp) // always show at least one row
+	if lh < rowH {
+		lh = rowH // always show at least one row
 	}
 	return up, lh
 }
@@ -164,13 +200,16 @@ func (d *Dropdown) moveHover(delta int) {
 // handles its input.
 func (d *Dropdown) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	w := gtx.Dp(ddWidthDp)
+	if d.hasPics() {
+		w = gtx.Dp(ddWidthPicDp)
+	}
 	if d.WidthDp > 0 {
 		w = gtx.Dp(unit.Dp(d.WidthDp))
 	}
 	if max := gtx.Constraints.Max.X; w > max && max > 0 {
 		w = max
 	}
-	bh := gtx.Dp(ddButtonDp)
+	bh := d.buttonH(gtx)
 	boxTotal := bh + gtx.Dp(titleDp) // box + title row
 
 	// key tag: an event.Op reference (it shares the box's hit area,
@@ -248,9 +287,30 @@ func (d *Dropdown) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 		}
 	}
 
-	// box chrome: border, background, arrow
+	// box chrome: border, background
 	fillRect(gtx, 0, 0, float32(w), float32(bh), th.PanelEdge)
 	fillRect(gtx, 1, 1, float32(w-2), float32(bh-2), th.PanelTop)
+
+	// current entry: with pictograms, only the pictogram of the current
+	// entry is shown (no text), centered in the box and sized exactly like
+	// in the open list rows below; otherwise the entry text is drawn
+	// left-aligned, shrunk to fit (leaving room for the arrow)
+	if d.hasPics() && d.value >= 0 && d.value < len(d.Pictograms) {
+		pw, ph := picSize(d.Pictograms[d.value].Aspect(), bh-2*picPad-2, w-12-2*picPad)
+		Offset(gtx, (w-pw)/2, (bh-ph)/2, func() {
+			DrawPictogram(gtx, &d.Pictograms[d.value], 0, 0, float32(pw), float32(ph))
+		})
+	} else {
+		cur := ""
+		if d.value >= 0 && d.value < len(d.Options) {
+			cur = d.Options[d.value]
+		}
+		cell := fitCell(gtx, cur, w-28)
+		csz := PixelTextSize(cur, cell)
+		Offset(gtx, 6, (bh-csz.Y)/2, func() { DrawPixelText(gtx, cur, cell) })
+	}
+	// the arrow is drawn last, on top of a pictogram that reaches the right
+	// edge of the box
 	ay := float32(bh) / 2
 	fillPolygon(gtx, []f32.Point{
 		f32.Pt(float32(w-18), ay-3),
@@ -258,18 +318,8 @@ func (d *Dropdown) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 		f32.Pt(float32(w-13), ay+3),
 	}, th.Label)
 
-	// current entry, left-aligned, shrunk to fit the box (leaving room for
-	// the arrow on the right)
-	cur := ""
-	if d.value >= 0 && d.value < len(d.Options) {
-		cur = d.Options[d.value]
-	}
-	cell := fitCell(gtx, cur, w-28)
-	csz := PixelTextSize(cur, cell)
-	Offset(gtx, 6, (bh-csz.Y)/2, func() { DrawPixelText(gtx, cur, cell) })
-
 	// mandatory title below the box, left-aligned
-	cell = gtx.Dp(FontCellDp)
+	cell := gtx.Dp(FontCellDp)
 	Offset(gtx, 4, bh+1, func() { DrawPixelText(gtx, d.Title, cell) })
 
 	// The open list is an overlay: it is recorded and deferred to the end
@@ -290,7 +340,7 @@ func (d *Dropdown) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 		// leave the position alone so the wheel scrolls the list normally.
 		if d.hoverMoved {
 			d.hoverMoved = false
-			rowH := gtx.Dp(ddRowDp)
+			rowH := d.rowH(gtx)
 			vis := lh / rowH
 			if vis < 1 {
 				vis = 1
@@ -352,7 +402,7 @@ func (d *Dropdown) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 // wheel and cursor keys) is drawn as a lit bar; the current value gets a
 // dimmer highlight.
 func (d *Dropdown) layoutRow(gtx layout.Context, th *Theme, w, i int) layout.Dimensions {
-	rh := gtx.Dp(ddRowDp)
+	rh := d.rowH(gtx)
 	// the list may request one extra invisible child at each end (e.g. after
 	// ScrollTo near the end); render it empty instead of indexing tags out
 	// of range
@@ -382,17 +432,27 @@ func (d *Dropdown) layoutRow(gtx layout.Context, th *Theme, w, i int) layout.Dim
 		fillRect(gtx, 0, 0, float32(w), float32(rh), rgb(0x101210))
 	}
 	fillRect(gtx, 0, float32(rh)-1, float32(w), 1, rgb(0x1C1E1C))
-	opt := d.Options[i]
-	cell := fitCell(gtx, opt, w-12)
-	osz := PixelTextSize(opt, cell)
-	if i == d.hover {
-		// selection bar: dark glyphs on the lit bar (inverted LED), so the
-		// text stays readable instead of merging into the green fill
-		Offset(gtx, 6, (rh-osz.Y)/2, func() {
-			DrawPixelTextColor(gtx, opt, cell, rgb(0x101210), rgb(ledLit))
+	// with pictograms, the row shows only the entry's pictogram (no text),
+	// centered; otherwise the entry text is drawn left-aligned, inverted
+	// on the lit selection bar
+	if d.hasPics() && i < len(d.Pictograms) {
+		pw, ph := picSize(d.Pictograms[i].Aspect(), rh-2*picPad-2, w-12-2*picPad)
+		Offset(gtx, (w-pw)/2, (rh-ph)/2, func() {
+			DrawPictogram(gtx, &d.Pictograms[i], 0, 0, float32(pw), float32(ph))
 		})
 	} else {
-		Offset(gtx, 6, (rh-osz.Y)/2, func() { DrawPixelText(gtx, opt, cell) })
+		opt := d.Options[i]
+		cell := fitCell(gtx, opt, w-12)
+		osz := PixelTextSize(opt, cell)
+		if i == d.hover {
+			// selection bar: dark glyphs on the lit bar (inverted LED), so
+			// the text stays readable instead of merging into the green fill
+			Offset(gtx, 6, (rh-osz.Y)/2, func() {
+				DrawPixelTextColor(gtx, opt, cell, rgb(0x101210), rgb(ledLit))
+			})
+		} else {
+			Offset(gtx, 6, (rh-osz.Y)/2, func() { DrawPixelText(gtx, opt, cell) })
+		}
 	}
 	return layout.Dimensions{Size: image.Pt(w, rh)}
 }
