@@ -43,7 +43,8 @@ type patchEditor struct {
 	envs    map[string]*widget.Envelope // block key -> envelope, e.g. "patch/temp/tone/1/pitch"
 	eq      *widget.Curve               // the STEREO-EQ curve widget of the EFX section
 	eqSpec  *widget.Curve               // the SPECTRUM curve widget of the EFX section (8 fixed-frequency band points)
-	efxPrmSw map[string]*widget.Toggle  // efxprm key -> 2-way switch, used when the current EFX type's spec for the slot has exactly two values
+	efxPrmSw map[string]*widget.Toggle   // efxprm key -> 2-way switch, used when the current EFX type's spec for the slot has exactly two values
+	efxPrmDD map[string]*widget.Dropdown // efxprm key -> dropdown, used when the current EFX type's spec for the slot is an enum whose options do not fit a knob readout or exceed 6 entries
 	waves   map[int]*waveSel            // tone 1-4 -> wave group + wave number dropdowns
 	name    *widget.TextField
 	efxType int            // last known EFX type (wire value 0-39), drives the efxprm knob titles/ranges/formats, the ctrl-target labels and the EQ widget visibility
@@ -275,6 +276,7 @@ func newPatchEditor(send func(key string, value any), docs map[string]string) *p
 		itemTop:   make(map[string]int),
 		efxWire:   make(map[string]int, 12),
 		efxPrmSw:  make(map[string]*widget.Toggle, 12),
+		efxPrmDD:  make(map[string]*widget.Dropdown, 12),
 	}
 	// every widget edit goes through p.send and marks the current patch
 	// as changed (dirty); device-originated updates via applyParam and
@@ -457,14 +459,21 @@ var controlWidgets = map[string]controlWidget{
 }
 
 // namesFitKnob reports whether all value names fit inside a knob readout
-// (at most 4 characters each).
+// (at most 5 characters each).
 func namesFitKnob(names []string) bool {
 	for _, n := range names {
-		if len([]rune(n)) > 4 {
+		if len([]rune(n)) > 5 {
 			return false
 		}
 	}
 	return true
+}
+
+// namesUseDropdown reports whether a value-name list must be rendered as a
+// dropdown instead of a knob readout: more than 6 entries in any case, or
+// any entry longer than 5 characters.
+func namesUseDropdown(names []string) bool {
+	return len(names) > 6 || !namesFitKnob(names)
 }
 
 // itemKindFor returns the widget kind for a parameter key: CONTROL section
@@ -483,7 +492,7 @@ func itemKindFor(key string) itemKind {
 		if isSwitchParam(param) || len(param.Names) == 2 {
 			return itemToggle
 		}
-		if len(param.Names) > 0 && !namesFitKnob(param.Names) {
+		if len(param.Names) > 0 && namesUseDropdown(param.Names) {
 			return itemDD
 		}
 	}
@@ -525,9 +534,9 @@ func (p *patchEditor) addParam(param jv1080.Param) {
 		}
 		return
 	}
-	if len(param.Names) > 0 && !namesFitKnob(param.Names) {
-		// known value names that do not fit a knob readout: dropdown
-		// (wire value = option index)
+	if len(param.Names) > 0 && namesUseDropdown(param.Names) {
+		// known value names that do not fit a knob readout (or more
+		// than 6 entries): dropdown (wire value = option index)
 		name := param.Key[strings.LastIndex(param.Key, "/")+1:]
 		dd := widget.NewDropdown(knobTitle(param.Block, name), param.Key, param.Names)
 		dd.OnChange = func(i int) { p.send(param.Key, i) }
@@ -537,8 +546,11 @@ func (p *patchEditor) addParam(param jv1080.Param) {
 	p.addKnob(param)
 	if efxPrmSet[param.Key] {
 		// every EFXPRM slot also gets a 2-way switch, used when the
-		// current EFX type's spec for the slot has exactly two values
+		// current EFX type's spec for the slot has exactly two values,
+		// and a dropdown, used when the slot's enum options do not fit a
+		// knob readout or exceed 6 entries
 		p.addEFXPrmSwitch(param.Key)
+		p.addEFXPrmDropdown(param.Key)
 	}
 }
 
@@ -568,11 +580,43 @@ func (p *patchEditor) addEFXPrmSwitch(key string) {
 	p.efxPrmSw[key] = tg
 }
 
+// addEFXPrmDropdown creates the dropdown of an efxprm slot (options and
+// title are set by applyEFXType from the current type's enum options) and
+// wires its OnChange to send the wire value (the option index).
+func (p *patchEditor) addEFXPrmDropdown(key string) {
+	dd := widget.NewDropdown("", key, nil)
+	dd.OnChange = func(i int) {
+		p.efxWire[key] = i
+		p.send(key, i)
+		// mirror into the knob and the curve widgets bound to the same key
+		if spec, ok := p.efxSpec(key); ok {
+			if k, ok := p.knobs[key]; ok {
+				k.Set(spec.FromWire(i))
+			}
+		}
+		if p.eq != nil {
+			p.eq.SetByKey(key, i)
+		}
+		if p.eqSpec != nil {
+			p.eqSpec.SetByKey(key, i)
+		}
+	}
+	p.efxPrmDD[key] = dd
+}
+
 // efxSlotIsSwitch reports whether the efxprm key currently renders as a
 // 2-way switch (its spec for the current EFX type is a two-option enum).
 func (p *patchEditor) efxSlotIsSwitch(key string) bool {
 	spec, ok := p.efxSpec(key)
 	return ok && spec.Kind == jv1080.EFXEnum && len(spec.Options) == 2
+}
+
+// efxSlotIsDropdown reports whether the efxprm key currently renders as a
+// dropdown (its spec for the current EFX type is an enum with more than two
+// options that do not fit a knob readout or exceed 6 entries).
+func (p *patchEditor) efxSlotIsDropdown(key string) bool {
+	spec, ok := p.efxSpec(key)
+	return ok && spec.Kind == jv1080.EFXEnum && len(spec.Options) != 2 && namesUseDropdown(spec.Options)
 }
 
 // addKnob creates a knob for a raw/bipolar/pan parameter and wires its
@@ -845,6 +889,14 @@ func (p *patchEditor) applyEFXType(t int) {
 			sw.OnLabel = spec.Options[1]
 			sw.Set(spec.FromWire(p.efxWire[key]) != 0)
 		}
+		// enum options that do not fit a knob readout or exceed 6 entries
+		// render as a dropdown instead of a knob: set its options from the
+		// spec and restore the last known wire value (the option index)
+		if dd, ok := p.efxPrmDD[key]; ok && spec.Kind == jv1080.EFXEnum && len(spec.Options) != 2 {
+			dd.Title = title
+			dd.SetOptions(spec.Options)
+			dd.Set(p.efxWire[key])
+		}
 		k.Title = title
 		k.Format = spec.Format
 		switch spec.Kind {
@@ -858,6 +910,14 @@ func (p *patchEditor) applyEFXType(t int) {
 		umin, umax := spec.UIRange()
 		k.SetRange(umin, umax)
 		k.Set(spec.FromWire(p.efxWire[key]))
+		// keep the EQ curve widgets (STEREO-EQ / SPECTRUM) in sync with the
+		// new type's wire values (efxprm keys, wire units)
+		if p.eq != nil {
+			p.eq.SetByKey(key, p.efxWire[key])
+		}
+		if p.eqSpec != nil {
+			p.eqSpec.SetByKey(key, p.efxWire[key])
+		}
 	}
 	// static labels of the shared EFX line: which PRM each control source
 	// steers for this effect type
@@ -1553,6 +1613,12 @@ func (p *patchEditor) layoutItemBody(gtx layout.Context, th *widget.Theme, it it
 				}
 				continue
 			}
+			if p.efxSlotIsDropdown(key) {
+				if dd, ok := p.efxPrmDD[key]; ok {
+					entries = append(entries, lineEntry{dd: dd})
+				}
+				continue
+			}
 			if k, ok := p.knobs[key]; ok {
 				entries = append(entries, lineEntry{knob: k})
 			}
@@ -1600,7 +1666,7 @@ func (p *patchEditor) showItem(it item) bool {
 	}
 	if it.kind == itemKnob || it.kind == itemToggle {
 		if efxPrmSet[it.key] {
-			if p.efxType == efxTypeStereoEQ {
+			if p.efxType == efxTypeStereoEQ || p.efxSlotIsDropdown(it.key) {
 				return false
 			}
 			spec, ok := p.efxSpec(it.key)
@@ -1631,6 +1697,12 @@ func (p *patchEditor) layoutEQKnobs(gtx layout.Context, th *widget.Theme) layout
 		if p.efxSlotIsSwitch(key) {
 			if sw, ok := p.efxPrmSw[key]; ok {
 				entries = append(entries, lineEntry{sw: sw})
+			}
+			continue
+		}
+		if p.efxSlotIsDropdown(key) {
+			if dd, ok := p.efxPrmDD[key]; ok {
+				entries = append(entries, lineEntry{dd: dd})
 			}
 			continue
 		}
@@ -1823,12 +1895,19 @@ func (p *patchEditor) applyParam(key string, value any) {
 		p.efxWire[key] = wire
 		spec, _ := p.efxSpec(key)
 		ui := spec.FromWire(wire)
+		// the knob stays in sync even while the slot renders as a switch
+		// or dropdown, so switching EFX type restores the right value
+		if k, ok := p.knobs[key]; ok {
+			k.Set(ui)
+		}
 		if p.efxSlotIsSwitch(key) {
 			if sw, ok := p.efxPrmSw[key]; ok {
 				sw.Set(ui != 0)
 			}
-		} else if k, ok := p.knobs[key]; ok {
-			k.Set(ui)
+		} else if p.efxSlotIsDropdown(key) {
+			if dd, ok := p.efxPrmDD[key]; ok {
+				dd.Set(wire) // enum: wire value = option index
+			}
 		}
 		if p.eq != nil {
 			p.eq.SetByKey(key, wire)

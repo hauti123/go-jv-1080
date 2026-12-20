@@ -652,26 +652,99 @@ func TestPatchEditorEFXTwoWaySwitches(t *testing.T) {
 	}
 }
 
+// TestPatchEditorEFXEnumDropdowns pins that an EFXPRM slot whose enum for
+// the current EFX type has more than two options renders as a dropdown when
+// the options do not fit a knob readout (>5 chars) or exceed 6 entries, and
+// stays a knob otherwise; the dropdown sends the wire value (option index)
+// and mirrors into the knob and the EQ curve widget.
+func TestPatchEditorEFXEnumDropdowns(t *testing.T) {
+	p, out := newTestEditor()
+	// STEREO-EQ PRM5 P1 FREQ: 17 frequency options -> dropdown
+	p.applyEFXType(efxTypeStereoEQ)
+	key := commonKey("efxprm5")
+	if !p.efxSlotIsDropdown(key) {
+		t.Fatal("STEREO-EQ PRM5 P1 FREQ should be a dropdown (17 options)")
+	}
+	dd := p.efxPrmDD[key]
+	if dd.Title != "P1 FREQ" || len(dd.Options) != 17 || dd.Options[10] != "2000" {
+		t.Errorf("P1 FREQ dropdown = title %q %d options [10]=%q, want P1 FREQ 17 options [10]=2000", dd.Title, len(dd.Options), dd.Options[10])
+	}
+	dd.OnChange(10)
+	if n := len(*out); n == 0 || (*out)[n-1].key != key || (*out)[n-1].value != 10 {
+		t.Errorf("send after dropdown change = %v, want [%s 10]", *out, key)
+	}
+	if x, _ := p.eq.Point(1); x != 10 {
+		t.Errorf("eq P1 x after dropdown change = %d, want 10", x)
+	}
+	if got := p.knobs[key].Value(); got != 10 {
+		t.Errorf("hidden knob after dropdown change = %d, want 10", got)
+	}
+	p.applyParam(key, 12)
+	if dd.Value() != 12 {
+		t.Errorf("dropdown after applyParam(12) = %d", dd.Value())
+	}
+	if x, _ := p.eq.Point(1); x != 12 {
+		t.Errorf("eq P1 x after applyParam(12) = %d, want 12", x)
+	}
+	// OVERDRIVE PRM5 AMP TYPE: 4 options but "BUILT-IN" is 8 chars -> dropdown
+	p.applyEFXType(1)
+	key = commonKey("efxprm5")
+	if !p.efxSlotIsDropdown(key) {
+		t.Fatal("OVERDRIVE PRM5 AMP TYPE should be a dropdown (BUILT-IN > 5 chars)")
+	}
+	if dd := p.efxPrmDD[key]; dd.Title != "AMP TYPE" || len(dd.Options) != 4 {
+		t.Errorf("AMP TYPE dropdown = title %q %d options, want AMP TYPE 4 options", dd.Title, len(dd.Options))
+	}
+	// SPECTRUM PRM9 WIDTH: 5 options "1".."5" -> knob, not a dropdown
+	p.applyEFXType(efxTypeSpectrum)
+	key = commonKey("efxprm9")
+	if p.efxSlotIsDropdown(key) || p.efxSlotIsSwitch(key) {
+		t.Error("SPECTRUM PRM9 WIDTH should stay a knob (5 short options)")
+	}
+	if got := p.knobs[key].Title; got != "WIDTH" {
+		t.Errorf("WIDTH knob title = %q, want WIDTH", got)
+	}
+}
+
 // TestPatchEditorValueNames pins that parameters with known value names
-// show names instead of numbers: short names (<=4 chars) stay on the knob
-// as its readout format, longer names become dropdowns, two-valued params
-// become 2-way switches with the names as state labels.
+// show names instead of numbers: names of at most 5 chars in lists of at
+// most 6 entries stay on the knob as its readout format, everything else
+// becomes a dropdown, two-valued params become 2-way switches with the
+// names as state labels.
 func TestPatchEditorValueNames(t *testing.T) {
-	if !namesFitKnob([]string{"OFF", "LPF", "PKG"}) || namesFitKnob([]string{"OFF", "CLOCK", "TAP"}) {
-		t.Errorf("namesFitKnob broken")
+	// knob readout fits up to 5 chars per name ...
+	if !namesFitKnob([]string{"OFF", "LPF", "PKG"}) || !namesFitKnob([]string{"OFF", "CLOCK", "TAP"}) || namesFitKnob([]string{"OFF", "NORMAL"}) {
+		t.Errorf("namesFitKnob broken (limit is 5 chars)")
+	}
+	// ... but more than 6 entries always force a dropdown
+	if namesUseDropdown([]string{"1", "2", "3", "4", "5", "6"}) || !namesUseDropdown([]string{"1", "2", "3", "4", "5", "6", "7"}) || !namesUseDropdown([]string{"OFF", "NORMAL"}) {
+		t.Errorf("namesUseDropdown broken (>6 entries or >5 chars -> dropdown)")
 	}
 	p, out := newTestEditor()
-	// short names -> knob with name readout: LFO1 WAVE at wire 2 = SAW
-	wk := p.knobs["patch/temp/tone/1/lfo1/wave"]
-	if wk == nil {
-		t.Fatal("lfo1 wave should be a knob")
+	// 8-entry LFO wave list -> dropdown (more than 6 entries), SAW at 2
+	wd := p.dds["patch/temp/tone/1/lfo1/wave"]
+	if wd == nil {
+		t.Fatal("lfo1 wave should be a dropdown (>6 entries)")
 	}
-	if wk.Max != 7 {
-		t.Errorf("lfo1 wave knob range = 0..%d, want 0..7", wk.Max)
+	if len(wd.Options) != 8 || wd.Options[2] != "SAW" {
+		t.Errorf("lfo1 wave options = %v, want 8 entries with SAW at 2", wd.Options)
 	}
-	wk.Set(2)
-	if got := wk.Display(); got != "SAW" {
-		t.Errorf("lfo1 wave display at 2 = %q, want SAW", got)
+	wd.OnChange(2)
+	if n := len(*out); n == 0 || (*out)[n-1].key != "patch/temp/tone/1/lfo1/wave" || (*out)[n-1].value != 2 {
+		t.Errorf("lfo1 wave send = %v, want value 2", *out)
+	}
+	p.applyParam("patch/temp/tone/1/lfo1/wave", 2)
+	if wd.Value() != 2 {
+		t.Errorf("lfo1 wave dropdown after applyParam(2) = %d", wd.Value())
+	}
+	// short names in a short list -> knob with name readout: LFO1 SYNC, CLOCK at 1
+	sk := p.knobs["patch/temp/tone/1/lfo1/sync"]
+	if sk == nil {
+		t.Fatal("lfo1 sync should be a knob (3 names, <=5 chars)")
+	}
+	sk.Set(1)
+	if got := sk.Display(); got != "CLOCK" {
+		t.Errorf("lfo1 sync display at 1 = %q, want CLOCK", got)
 	}
 	// TVF FILTERTYPE: knob, PKG at 4
 	fk := p.knobs["patch/temp/tone/1/tvf/filtertype"]
@@ -679,11 +752,13 @@ func TestPatchEditorValueNames(t *testing.T) {
 	if got := fk.Display(); got != "PKG" {
 		t.Errorf("filtertype display at 4 = %q, want PKG", got)
 	}
-	// key range: note names on the knob
-	kk := p.knobs["patch/temp/tone/1/keylower"]
-	kk.Set(60)
-	if got := kk.Display(); got != "C4" {
-		t.Errorf("keylower display at 60 = %q, want C4", got)
+	// key range: 128 note names -> dropdown (>6 entries), C4 at 60
+	kd := p.dds["patch/temp/tone/1/keylower"]
+	if kd == nil {
+		t.Fatal("keylower should be a dropdown (128 note names)")
+	}
+	if len(kd.Options) != 128 || kd.Options[60] != "C4" {
+		t.Errorf("keylower options len = %d, [60] = %q, want 128, C4", len(kd.Options), kd.Options[60])
 	}
 	// long names -> dropdown: tone delay mode, reverb type
 	if _, ok := p.dds["patch/temp/tone/1/delaymode"]; !ok {
