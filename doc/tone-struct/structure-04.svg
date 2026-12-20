@@ -13,6 +13,10 @@
   </defs>
 
   <g>
+    <rect class="type-box" />
+    <text class="typelabel">TYPE 4</text>
+    <rect class="bounding-box" />
+
     <rect class="box br1 bc1"/>
     <text class="boxlabel tr1 tc1">WG 1</text>
     <rect class="box br1 bc2"/>

@@ -1,9 +1,11 @@
 
 
 :root {
+  --foreground: #f7f7f7;
+  --background: #1a1a1a;
+
   --box-width: 50px;
   --box-height: 20px;
-  
   --box-gap: 15px;
   --row-gap: calc(var(--box-height)/2);
 
@@ -72,8 +74,8 @@
 .box {
     width: var(--box-width);
     height: var(--box-height);
-    fill: #f7f7f7;
-    stroke: #1a1a1a;
+    fill: var(--foreground);
+    stroke: var(--background);
     stroke-width: 1.5;
     rx: 6;
 }
@@ -81,8 +83,8 @@
 .bbox {
     width: var(--box-width);
     height: var(--box-height);
-    fill: #1a1a1a;
-    stroke: #1a1a1a;
+    fill: var(--background);
+    stroke: var(--background);
     stroke-width: 1.5;
     rx: 6;
 }
@@ -92,8 +94,8 @@
     y: var(--typetabsy);
     width: var(--typetabwidth);
     height: var(--typetabheight);
-    fill: #1a1a1a;
-    stroke: #1a1a1a;
+    fill: var(--background);
+    stroke: var(--background);
     stroke-width: 1.5;
 }
 
@@ -102,8 +104,8 @@
     y: var(--boundingsy);
     width: var(--boundingwidth);
     height: var(--boundingheight);
-    fill: #f7f7f7;
-    stroke: #1a1a1a;
+    fill: var(--foreground);
+    stroke: var(--background);
     stroke-width: 1.5;
 }
 
@@ -134,7 +136,7 @@
   font-family: Helvetica, Arial, sans-serif;
   font-size: var(--font-size);
   text-anchor: middle;
-  fill: #f7f7f7;
+  fill: var(--foreground);
 }
 
 .typelabel {
@@ -143,7 +145,7 @@
   font-family: Helvetica, Arial, sans-serif;
   font-size: var(--font-size);
   text-anchor: middle;
-  fill: #f7f7f7;
+  fill: var(--foreground);
 }
 
 .tc1 { --x: var(--m1x); }
@@ -161,6 +163,6 @@
 
 .arrow {
   fill: blue;
-  stroke: #1a1a1a;
+  stroke: var(--background);
   stroke-width: 1.5px;
 }
