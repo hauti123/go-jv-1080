@@ -400,6 +400,55 @@ func TestControlSourceDropdownsAndHoldSwitches(t *testing.T) {
 	}
 }
 
+// TestStructDropdownsWithPictograms pins the STRUCT section: struct12/34 are
+// dropdowns with the 10 structure types, each entry carrying its pictogram;
+// selecting an entry sends the 0-based type index and applyParam drives the
+// dropdown from a device update.
+func TestStructDropdownsWithPictograms(t *testing.T) {
+	p, out := newTestEditor()
+	for _, key := range []string{"patch/temp/common/struct12", "patch/temp/common/struct34"} {
+		if _, ok := p.knobs[key]; ok {
+			t.Errorf("%q is still a knob, want a dropdown", key)
+		}
+		dd, ok := p.dds[key]
+		if !ok {
+			t.Errorf("no dropdown for %q", key)
+			continue
+		}
+		if len(dd.Options) != 10 || dd.Options[0] != "TYPE 1" || dd.Options[9] != "TYPE 10" {
+			t.Errorf("%q options = %v, want TYPE 1..TYPE 10", key, dd.Options)
+		}
+		if len(dd.Pictograms) != len(dd.Options) {
+			t.Errorf("%q pictograms = %d, want one per option (%d)", key, len(dd.Pictograms), len(dd.Options))
+		}
+		dd.OnChange(2) // type 3 -> wire value 2
+		last := (*out)[len(*out)-1]
+		if last.key != key || last.value != 2 {
+			t.Errorf("send = %v, want last entry [%s 2]", *out, key)
+		}
+		p.applyParam(key, 7) // device reports type 8
+		if dd.Value() != 7 {
+			t.Errorf("%q value after applyParam = %d, want 7", key, dd.Value())
+		}
+	}
+	// the STRUCT section references the dropdowns as itemDD
+	var structSec section
+	for _, sec := range p.content[0] {
+		if sec.title == "STRUCT" {
+			structSec = sec
+		}
+	}
+	ddItems := 0
+	for _, it := range structSec.items {
+		if it.kind == itemDD && (it.key == "patch/temp/common/struct12" || it.key == "patch/temp/common/struct34") {
+			ddItems++
+		}
+	}
+	if ddItems != 2 {
+		t.Errorf("STRUCT section has %d struct dropdown items, want 2: %+v", ddItems, structSec.items)
+	}
+}
+
 func TestPatchEditorEFXTypeDropdown(t *testing.T) {
 	p, out := newTestEditor()
 	// efxtype is a dropdown, not a knob; the EFX section starts with it

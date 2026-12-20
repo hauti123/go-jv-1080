@@ -306,11 +306,13 @@ var patchControlSources = []string{
 var holdPeakLabels = []string{"OFF", "HOLD", "PEAK"}
 
 // controlWidget describes the widget kind, title and value labels of a
-// CONTROL section parameter that is not a plain knob or on/off toggle.
+// parameter that is not a plain knob or on/off toggle (CONTROL section
+// widgets, tone structure dropdowns).
 type controlWidget struct {
 	kind   itemKind
 	title  string
-	labels []string // dropdown options / switch knob position labels
+	labels []string           // dropdown options / switch knob position labels
+	pics   []widget.Pictogram // optional per-option pictograms of a dropdown
 }
 
 // controlWidgets maps CONTROL section parameters to their special widgets:
@@ -318,19 +320,48 @@ type controlWidget struct {
 // become 3-position switch knobs. For all of them the wire value equals the
 // position index.
 var controlWidgets = map[string]controlWidget{
-	"patch/temp/common/ctrl2src":  {itemDD, "CTRL2 SRC", patchControlSources},
-	"patch/temp/common/ctrl3src":  {itemDD, "CTRL3 SRC", patchControlSources},
-	"patch/temp/common/efxhold":   {itemSwitch, "EFX HOLD", holdPeakLabels},
-	"patch/temp/common/ctrl1hold": {itemSwitch, "CTRL1 HOLD", holdPeakLabels},
-	"patch/temp/common/ctrl2hold": {itemSwitch, "CTRL2 HOLD", holdPeakLabels},
-	"patch/temp/common/ctrl3hold": {itemSwitch, "CTRL3 HOLD", holdPeakLabels},
+	"patch/temp/common/ctrl2src":  {kind: itemDD, title: "CTRL2 SRC", labels: patchControlSources},
+	"patch/temp/common/ctrl3src":  {kind: itemDD, title: "CTRL3 SRC", labels: patchControlSources},
+	"patch/temp/common/efxhold":   {kind: itemSwitch, title: "EFX HOLD", labels: holdPeakLabels},
+	"patch/temp/common/ctrl1hold": {kind: itemSwitch, title: "CTRL1 HOLD", labels: holdPeakLabels},
+	"patch/temp/common/ctrl2hold": {kind: itemSwitch, title: "CTRL2 HOLD", labels: holdPeakLabels},
+	"patch/temp/common/ctrl3hold": {kind: itemSwitch, title: "CTRL3 HOLD", labels: holdPeakLabels},
 }
 
-// itemKindFor returns the widget kind for a parameter key: CONTROL section
-// parameters with a special widget (see controlWidgets) become dropdowns or
+// structWidgets maps the tone structure parameters (patch common 0x44/0x46,
+// wire values 0-9 = structure types 1-10, see doc/patch-edit-mode.md) to
+// dropdowns whose entries carry the signal-flow pictogram of the structure
+// type, transcribed from doc/tone-struct/structure-01..10.svg.
+var structWidgets = map[string]controlWidget{
+	"patch/temp/common/struct12": {kind: itemDD, title: "STRUCT 12", labels: structTypeOptions, pics: widget.ToneStructPictograms},
+	"patch/temp/common/struct34": {kind: itemDD, title: "STRUCT 34", labels: structTypeOptions, pics: widget.ToneStructPictograms},
+}
+
+// structTypeOptions are the dropdown labels of the 10 structure types; the
+// wire value sent for an entry is its 0-based index.
+var structTypeOptions = func() []string {
+	out := make([]string, 10)
+	for i := range out {
+		out[i] = fmt.Sprintf("TYPE %d", i+1)
+	}
+	return out
+}()
+
+// specialWidgetFor returns the special widget (dropdown or switch knob) of
+// a parameter key, if it has one (CONTROL section widgets, tone structure).
+func specialWidgetFor(key string) (controlWidget, bool) {
+	if cw, ok := controlWidgets[key]; ok {
+		return cw, true
+	}
+	cw, ok := structWidgets[key]
+	return cw, ok
+}
+
+// itemKindFor returns the widget kind for a parameter key: parameters with a
+// special widget (see controlWidgets, structWidgets) become dropdowns or
 // switch knobs, 0/1 parameters become on/off toggles, everything else a knob.
 func itemKindFor(key string) itemKind {
-	if cw, ok := controlWidgets[key]; ok {
+	if cw, ok := specialWidgetFor(key); ok {
 		return cw.kind
 	}
 	if param, err := jv1080.ResolveParam(key); err == nil && isSwitchParam(param) {
@@ -343,7 +374,7 @@ func itemKindFor(key string) itemKind {
 // parameters with a special CONTROL widget, a Toggle for 0/1 parameters, a
 // knob otherwise — and wires its OnChange to send.
 func (p *patchEditor) addParam(param jv1080.Param) {
-	if cw, ok := controlWidgets[param.Key]; ok {
+	if cw, ok := specialWidgetFor(param.Key); ok {
 		p.addControlWidget(param.Key, cw)
 		return
 	}
@@ -397,12 +428,16 @@ func (p *patchEditor) addToggle(key, title string) {
 }
 
 // addControlWidget creates the dropdown or multi-position switch knob of a
-// CONTROL section parameter and wires its OnChange to send the position
-// index (for these parameters the wire value equals the index).
+// parameter with a special widget (CONTROL section, tone structure) and
+// wires its OnChange to send the position index (for these parameters the
+// wire value equals the index).
 func (p *patchEditor) addControlWidget(key string, cw controlWidget) {
 	switch cw.kind {
 	case itemDD:
 		dd := widget.NewDropdown(cw.title, key, cw.labels)
+		if cw.pics != nil {
+			dd.Pictograms = cw.pics
+		}
 		dd.OnChange = func(i int) { p.send(key, i) }
 		p.dds[key] = dd
 	case itemSwitch:
