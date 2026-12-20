@@ -9,8 +9,21 @@
 
   --font-size: 14px;
   --text-y-correction: 2px;
+
+  --typetabsx: 0px;
+  --typetabsy: 0px;
+  --typetabwidth: 70px;
+  --typetabheight: 20px;
+
+  --ttx: calc(var(--typetabsx) + var(--typetabwidth)/2);
+  --tty: calc(var(--typetabsy) + var(--typetabheight)/2  + var(--font-size)/2 - var(--text-y-correction));
+
+  --boundingpad: 10px;
+
+  --boundingsx: var(--typetabsx);
+  --boundingsy: calc(var(--typetabsy) + var(--typetabheight));
   
-  --s1x: 18px;
+  --s1x: calc(var(--boundingsx) + var(--boundingpad));
   --s2x: calc(var(--s1x) + var(--box-gap) + var(--box-width));
   --s3x: calc(var(--s2x) + var(--box-gap) + var(--box-width));
   --s4x: calc(var(--s3x) + var(--box-gap) + var(--box-width));
@@ -34,7 +47,7 @@
   --e6x: calc(var(--s6x) + var(--box-width));
   --emx: calc(var(--smx) + var(--box-width));
 
-  --s1y: 50px;
+  --s1y: calc(var(--boundingsy) + var(--boundingpad));
   --s2y: calc(var(--s1y) + var(--box-height) + var(--row-gap));
   
   --m1y: calc(var(--s1y) + var(--box-height)/2);
@@ -51,6 +64,9 @@
   --t1y: calc(var(--s1y) + var(--box-height)/2 + var(--font-size)/2 - var(--text-y-correction));
   --t2y: calc(var(--s2y) + var(--box-height)/2 + var(--font-size)/2 - var(--text-y-correction));
   --tmy: calc(var(--my)  + var(--font-size)/2 - var(--text-y-correction));
+
+  --boundingwidth: calc(var(--e6x) + var(--boundingpad) - var(--boundingsx));
+  --boundingheight: calc(var(--e2y) + var(--boundingpad) - var(--boundingsy));
 }
 
 .box {
@@ -69,6 +85,26 @@
     stroke: #1a1a1a;
     stroke-width: 1.5;
     rx: 6;
+}
+
+.type-box {
+    x: var(--typetabsx);
+    y: var(--typetabsy);
+    width: var(--typetabwidth);
+    height: var(--typetabheight);
+    fill: #1a1a1a;
+    stroke: #1a1a1a;
+    stroke-width: 1.5;
+}
+
+.bounding-box{
+    x: var(--boundingsx);
+    y: var(--boundingsy);
+    width: var(--boundingwidth);
+    height: var(--boundingheight);
+    fill: #f7f7f7;
+    stroke: #1a1a1a;
+    stroke-width: 1.5;
 }
 
 /* Columns */
@@ -95,6 +131,15 @@
 
 .bboxlabel {
   transform: translate(var(--x), var(--y));
+  font-family: Helvetica, Arial, sans-serif;
+  font-size: var(--font-size);
+  text-anchor: middle;
+  fill: #f7f7f7;
+}
+
+.typelabel {
+/*  transform: translate(, ));*/
+  transform: translate(var(--ttx), var(--tty));
   font-family: Helvetica, Arial, sans-serif;
   font-size: var(--font-size);
   text-anchor: middle;
