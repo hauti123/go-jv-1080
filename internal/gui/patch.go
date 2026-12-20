@@ -103,14 +103,15 @@ const (
 	itemText                     // the patch name field (key = "patch/temp/common/name")
 	itemSwitchRow                // one line of switch knobs, looked up in switches by each of keys
 	itemDDPair                   // one line of two dropdowns, looked up in dds by each of keys
+	itemStructRow                // one line of the STRUCT controls: two pictogram dropdowns + two booster knobs, by keys
 	itemEQ                       // the STEREO-EQ curve widget (key = eqKey), shown only for EFX type STEREO-EQ
 	itemEQKnobs                  // the one-line knob row below the curve widget (LOW, P1, P2, HIGH, LEVEL), same visibility
 )
 
 // item is one entry of a section: rows of consecutive knob items are
 // packed into a knob row at layout time; all other kinds get a row of
-// their own. Composite kinds (itemSwitchRow, itemDDPair) use keys for
-// the widgets of the line.
+// their own. Composite kinds (itemSwitchRow, itemDDPair, itemStructRow)
+// use keys for the widgets of the line.
 type item struct {
 	kind  itemKind
 	key   string
@@ -306,11 +307,13 @@ var patchControlSources = []string{
 var holdPeakLabels = []string{"OFF", "HOLD", "PEAK"}
 
 // controlWidget describes the widget kind, title and value labels of a
-// CONTROL section parameter that is not a plain knob or on/off toggle.
+// parameter that is not a plain knob or on/off toggle (CONTROL section
+// widgets, tone structure dropdowns).
 type controlWidget struct {
 	kind   itemKind
 	title  string
-	labels []string // dropdown options / switch knob position labels
+	labels []string           // dropdown options / switch knob position labels
+	pics   []widget.Pictogram // optional per-option pictograms of a dropdown
 }
 
 // controlWidgets maps CONTROL section parameters to their special widgets:
@@ -318,19 +321,65 @@ type controlWidget struct {
 // become 3-position switch knobs. For all of them the wire value equals the
 // position index.
 var controlWidgets = map[string]controlWidget{
-	"patch/temp/common/ctrl2src":  {itemDD, "CTRL2 SRC", patchControlSources},
-	"patch/temp/common/ctrl3src":  {itemDD, "CTRL3 SRC", patchControlSources},
-	"patch/temp/common/efxhold":   {itemSwitch, "EFX HOLD", holdPeakLabels},
-	"patch/temp/common/ctrl1hold": {itemSwitch, "CTRL1 HOLD", holdPeakLabels},
-	"patch/temp/common/ctrl2hold": {itemSwitch, "CTRL2 HOLD", holdPeakLabels},
-	"patch/temp/common/ctrl3hold": {itemSwitch, "CTRL3 HOLD", holdPeakLabels},
+	"patch/temp/common/ctrl2src":  {kind: itemDD, title: "CTRL2 SRC", labels: patchControlSources},
+	"patch/temp/common/ctrl3src":  {kind: itemDD, title: "CTRL3 SRC", labels: patchControlSources},
+	"patch/temp/common/efxhold":   {kind: itemSwitch, title: "EFX HOLD", labels: holdPeakLabels},
+	"patch/temp/common/ctrl1hold": {kind: itemSwitch, title: "CTRL1 HOLD", labels: holdPeakLabels},
+	"patch/temp/common/ctrl2hold": {kind: itemSwitch, title: "CTRL2 HOLD", labels: holdPeakLabels},
+	"patch/temp/common/ctrl3hold": {kind: itemSwitch, title: "CTRL3 HOLD", labels: holdPeakLabels},
 }
 
-// itemKindFor returns the widget kind for a parameter key: CONTROL section
-// parameters with a special widget (see controlWidgets) become dropdowns or
+// structWidgets maps the tone structure parameters (patch common 0x44/0x46,
+// wire values 0-9 = structure types 1-10, see doc/patch-edit-mode.md) to
+// dropdowns whose entries carry the signal-flow pictogram of the structure
+// type, transcribed from doc/tone-struct/structure-01..10.svg.
+var structWidgets = map[string]controlWidget{
+	"patch/temp/common/struct12": {kind: itemDD, title: "STRUCT 12", labels: structTypeOptions, pics: widget.ToneStructPictograms},
+	// STRUCT 34 shows the same diagrams with the tone labels of tones 3&4
+	"patch/temp/common/struct34": {kind: itemDD, title: "STRUCT 34", labels: structTypeOptions, pics: widget.RelabelToneLabels(widget.ToneStructPictograms, 3)},
+}
+
+// boosterKnobs are the booster level parameters (patch common 0x45/0x47,
+// wire values 0-3); their knob readout shows 0 / +6 / +12 / +18 dB instead
+// of the raw wire value (see doc/patch-edit-mode.md).
+var boosterKnobs = map[string]bool{
+	"patch/temp/common/booster12": true,
+	"patch/temp/common/booster34": true,
+}
+
+// boosterKnobFormat renders a booster wire value 0-3 as dB.
+var boosterKnobFormat = func(v int) string {
+	if v <= 0 {
+		return "0"
+	}
+	return fmt.Sprintf("+%d", v*6)
+}
+
+// structTypeOptions are the dropdown labels of the 10 structure types; the
+// wire value sent for an entry is its 0-based index.
+var structTypeOptions = func() []string {
+	out := make([]string, 10)
+	for i := range out {
+		out[i] = fmt.Sprintf("TYPE %d", i+1)
+	}
+	return out
+}()
+
+// specialWidgetFor returns the special widget (dropdown or switch knob) of
+// a parameter key, if it has one (CONTROL section widgets, tone structure).
+func specialWidgetFor(key string) (controlWidget, bool) {
+	if cw, ok := controlWidgets[key]; ok {
+		return cw, true
+	}
+	cw, ok := structWidgets[key]
+	return cw, ok
+}
+
+// itemKindFor returns the widget kind for a parameter key: parameters with a
+// special widget (see controlWidgets, structWidgets) become dropdowns or
 // switch knobs, 0/1 parameters become on/off toggles, everything else a knob.
 func itemKindFor(key string) itemKind {
-	if cw, ok := controlWidgets[key]; ok {
+	if cw, ok := specialWidgetFor(key); ok {
 		return cw.kind
 	}
 	if param, err := jv1080.ResolveParam(key); err == nil && isSwitchParam(param) {
@@ -343,7 +392,7 @@ func itemKindFor(key string) itemKind {
 // parameters with a special CONTROL widget, a Toggle for 0/1 parameters, a
 // knob otherwise — and wires its OnChange to send.
 func (p *patchEditor) addParam(param jv1080.Param) {
-	if cw, ok := controlWidgets[param.Key]; ok {
+	if cw, ok := specialWidgetFor(param.Key); ok {
 		p.addControlWidget(param.Key, cw)
 		return
 	}
@@ -360,6 +409,9 @@ func (p *patchEditor) addParam(param jv1080.Param) {
 		return
 	}
 	p.addKnob(param)
+	if boosterKnobs[param.Key] {
+		p.knobs[param.Key].Format = boosterKnobFormat
+	}
 }
 
 // addKnob creates a knob for a raw/bipolar/pan parameter and wires its
@@ -397,12 +449,16 @@ func (p *patchEditor) addToggle(key, title string) {
 }
 
 // addControlWidget creates the dropdown or multi-position switch knob of a
-// CONTROL section parameter and wires its OnChange to send the position
-// index (for these parameters the wire value equals the index).
+// parameter with a special widget (CONTROL section, tone structure) and
+// wires its OnChange to send the position index (for these parameters the
+// wire value equals the index).
 func (p *patchEditor) addControlWidget(key string, cw controlWidget) {
 	switch cw.kind {
 	case itemDD:
 		dd := widget.NewDropdown(cw.title, key, cw.labels)
+		if cw.pics != nil {
+			dd.Pictograms = cw.pics
+		}
 		dd.OnChange = func(i int) { p.send(key, i) }
 		p.dds[key] = dd
 	case itemSwitch:
@@ -588,7 +644,7 @@ func (p *patchEditor) buildCommon() {
 	}{
 		{"NAME", []string{"__name__"}},
 		{"PATCH", []string{"level", "pan", "analogfeel", "octave", "stretch", "priority", "velrange", "tempo"}},
-		{"STRUCT", []string{"struct12", "booster12", "struct34", "booster34"}},
+		{"STRUCT", nil}, // special-cased below: all four controls in one line
 		{"EFX", efx},
 		{"CHORUS", []string{"choruslevel", "chorusrate", "chorusdepth", "choruspredelay", "chorusfeedback", "chorusout"}},
 		{"REVERB", []string{"reverbtype", "reverblevel", "reverbtime", "hfdamp", "reverbfeedback"}},
@@ -603,6 +659,14 @@ func (p *patchEditor) buildCommon() {
 			items = append(items, item{kind: itemDD, key: efxTypeKey})
 			items = append(items, item{kind: itemEQ, key: eqKey})
 			items = append(items, item{kind: itemEQKnobs, key: eqKey})
+		}
+		if d.title == "STRUCT" {
+			// all four STRUCT controls in one line: the two pictogram
+			// dropdowns with the two booster knobs between them
+			items = append(items, item{kind: itemStructRow, keys: []string{
+				commonKey("struct12"), commonKey("booster12"),
+				commonKey("struct34"), commonKey("booster34"),
+			}})
 		}
 		for _, n := range d.names {
 			if n == "__name__" {
@@ -1185,6 +1249,36 @@ func (p *patchEditor) layoutItemBody(gtx layout.Context, th *widget.Theme, it it
 			}
 		}
 		return layout.Dimensions{Size: image.Pt(len(it.keys)*(bw+gap)-gap, h)}
+	case itemStructRow:
+		// one line: STRUCT 12 dropdown, BOOST 12 knob, STRUCT 34 dropdown,
+		// BOOST 34 knob. The two dropdowns share the width left over after
+		// the knob cells (a Flex row would shrink the second dropdown to
+		// the remaining space, making the boxes different sizes)
+		keys := it.keys // struct12, booster12, struct34, booster34
+		gap := gtx.Dp(unit.Dp(12))
+		knobW := gtx.Dp(widget.KnobDp) + gap
+		ddW := (gtx.Constraints.Max.X - 2*knobW - 3*gap) / 2
+		if max := gtx.Dp(widget.DropdownPicWidthDp); ddW > max {
+			ddW = max
+		}
+		if ddW < gtx.Dp(widget.DropdownWidthDp) {
+			ddW = gtx.Dp(widget.DropdownWidthDp)
+		}
+		kids := make([]layout.FlexChild, len(keys))
+		for i, k := range keys {
+			k := k
+			kids[i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					kind := itemKnob
+					if _, ok := p.dds[k]; ok {
+						kind = itemDD
+						gtx.Constraints.Max.X = ddW // cap the dropdown box width
+					}
+					return p.layoutItem(gtx, th, item{kind: kind, key: k})
+				})
+			})
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceEnd}.Layout(gtx, kids...)
 	case itemSwitchRow:
 		// one line: the switch knobs of the keys, packed like a knob row
 		kids := make([]layout.FlexChild, len(it.keys))
