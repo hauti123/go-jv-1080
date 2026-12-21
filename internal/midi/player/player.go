@@ -1,6 +1,7 @@
 package player
 
 import (
+	"math"
 	"sort"
 	"sync"
 	"time"
@@ -237,7 +238,7 @@ func (p *Player) SeekTo(pos time.Duration) {
 // SetTempoFactor sets the tempo factor (1 = original tempo, 2 = twice
 // as fast). The position is kept.
 func (p *Player) SetTempoFactor(f float64) {
-	if f < 0.25 {
+	if math.IsNaN(f) || f < 0.25 {
 		f = 0.25
 	}
 	if f > 4 {
@@ -381,7 +382,13 @@ func (p *Player) engine() {
 		}
 		ev := p.song.Events[p.cursor]
 		wait := p.song.DurationAt(ev.Tick) - p.effectivePosLocked()
-		wait = wait / time.Duration(p.factor)
+		// divide in float space: time.Duration(p.factor) truncates any
+		// factor in (0, 1) to 0 and would cause an integer divide by zero
+		f := p.factor
+		if f <= 0 || math.IsNaN(f) {
+			f = 1
+		}
+		wait = time.Duration(float64(wait) / f)
 		if wait < 0 {
 			wait = 0
 		}

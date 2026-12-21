@@ -190,6 +190,45 @@ func TestTempoFactorAndTap(t *testing.T) {
 	}
 }
 
+// TestPlayWithTempoFactorBelowOne is a regression test for issue #38:
+// with a factor in (0, 1), time.Duration(factor) truncated to 0 and the
+// engine panicked with "integer divide by zero" when play was pressed.
+func TestPlayWithTempoFactorBelowOne(t *testing.T) {
+	for _, factor := range []float64{0.5, 0.25} {
+		fs := &fakeSender{}
+		p := New(fs)
+		// A minor, chord arpeggio up/down, as in the issue report
+		c := DefaultAutoConfig()
+		c.Root = 9
+		c.Minor = true
+		c.Pattern = PatternChordArp
+		c.Dir = DirUpDown
+		p.SetSong(c.Song())
+		p.SetTempoFactor(factor)
+		p.Play()
+		// the engine goroutine panics crash the test binary, so reaching
+		// this point already proves the fix; also require a note-on
+		deadline := time.Now().Add(2 * time.Second)
+		sent := false
+		for time.Now().Before(deadline) && !sent {
+			for _, m := range fs.all() {
+				if m[0]&0xF0 == 0x90 && m[2] > 0 {
+					sent = true
+					break
+				}
+			}
+			if !sent {
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+		p.Stop()
+		p.Close()
+		if !sent {
+			t.Fatalf("factor %v: no note-on sent, engine did not run", factor)
+		}
+	}
+}
+
 func TestAutoConfigSong(t *testing.T) {
 	c := DefaultAutoConfig()
 	s := c.Song()
