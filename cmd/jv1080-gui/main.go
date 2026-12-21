@@ -64,7 +64,14 @@ func main() {
 	if err != nil {
 		log.Printf("jv1080-gui: cannot open MIDI device (%v); running without device", err)
 	} else {
-		defer dev.Close()
+		// Close the device when the window is closed: app.Main never
+		// returns on desktop, so a deferred Close in main would never run
+		// and the MIDI listener goroutine would keep the process alive.
+		a.OnExit = func() {
+			if err := dev.Close(); err != nil {
+				log.Printf("jv1080-gui: closing MIDI device failed: %v", err)
+			}
+		}
 		// Log all raw MIDI messages sent and received in hex (default on;
 		// disable per direction with LOG_MIDI_RX=0 / LOG_MIDI_TX=0).
 		logRX := midi.LogEnabled("RX")
