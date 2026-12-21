@@ -464,8 +464,9 @@ var waveNamesIntB = []string{
 
 // WaveSource is one selectable wave group of a tone: the wave group
 // (0 = INT, 1 = PCM card, 2 = EXP) and the wave group ID (for INT:
-// 1 = INT-A, 2 = INT-B; for EXP: the expansion board number 1-4 = A-D,
-// per doc/patch-edit-mode-structure.md).
+// 1 = INT-A, 2 = INT-B; for EXP: the expansion board number 0-3 = A-D,
+// per doc/patch-edit-mode-structure.md and the bank table in
+// doc/jv-1080-midi.md, where Expansion A starts at LSB 0).
 type WaveSource struct {
 	Label   string // display label, e.g. "INT-A"
 	Group   int    // wave group (tone offset 0x01): 0 = INT, 2 = EXP
@@ -477,10 +478,10 @@ type WaveSource struct {
 var WaveSources = [6]WaveSource{
 	{Label: "INT-A", Group: 0, GroupID: 1},
 	{Label: "INT-B", Group: 0, GroupID: 2},
-	{Label: "EXP-A", Group: 2, GroupID: 1},
-	{Label: "EXP-B", Group: 2, GroupID: 2},
-	{Label: "EXP-C", Group: 2, GroupID: 3},
-	{Label: "EXP-D", Group: 2, GroupID: 4},
+	{Label: "EXP-A", Group: 2, GroupID: 0},
+	{Label: "EXP-B", Group: 2, GroupID: 1},
+	{Label: "EXP-C", Group: 2, GroupID: 2},
+	{Label: "EXP-D", Group: 2, GroupID: 3},
 }
 
 // WaveSourceIndex returns the index of the wave source with the given

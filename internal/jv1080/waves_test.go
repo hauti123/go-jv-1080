@@ -12,7 +12,7 @@ func TestWaveSources(t *testing.T) {
 		groupID int
 	}{
 		{"INT-A", 0, 1}, {"INT-B", 0, 2},
-		{"EXP-A", 2, 1}, {"EXP-B", 2, 2}, {"EXP-C", 2, 3}, {"EXP-D", 2, 4},
+		{"EXP-A", 2, 0}, {"EXP-B", 2, 1}, {"EXP-C", 2, 2}, {"EXP-D", 2, 3},
 	}
 	if len(WaveSources) != 6 {
 		t.Fatalf("WaveSources has %d entries, want 6", len(WaveSources))
@@ -38,7 +38,7 @@ func TestWaveCount(t *testing.T) {
 	if got := WaveCount(0, 2); got != 193 {
 		t.Errorf("WaveCount(INT-B) = %d, want 193", got)
 	}
-	if got := WaveCount(2, 1); got != 255 {
+	if got := WaveCount(2, 0); got != 255 {
 		t.Errorf("WaveCount(EXP-A) = %d, want 255", got)
 	}
 }
@@ -56,7 +56,7 @@ func TestWaveName(t *testing.T) {
 	if _, ok := WaveName(0, 1, 256); ok {
 		t.Errorf("WaveName(INT-A, 256) ok = true, want false")
 	}
-	if _, ok := WaveName(2, 1, 5); ok { // EXP has no documented names
+	if _, ok := WaveName(2, 0, 5); ok { // EXP has no documented names
 		t.Errorf("WaveName(EXP-A, 5) ok = true, want false")
 	}
 }
@@ -72,7 +72,7 @@ func TestWaveOptions(t *testing.T) {
 	if opts[254] != "255 Vox Noise" {
 		t.Errorf("opts[254] = %q, want \"255 Vox Noise\"", opts[254])
 	}
-	exp := WaveOptions(2, 3)
+	exp := WaveOptions(2, 2)
 	if len(exp) != 255 || exp[0] != "001" {
 		t.Errorf("WaveOptions(EXP-C) = %d entries starting %q, want 255 entries starting \"001\"", len(exp), exp[0])
 	}

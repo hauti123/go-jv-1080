@@ -150,9 +150,9 @@ func TestPatchEditorApplyParam(t *testing.T) {
 	if got := p.waves[1].dd.Value(); got != 41 {
 		t.Errorf("wave dropdown = %d, want 41 (number 42)", got)
 	}
-	// wave group + group id drive the 6-position switch: EXP-C = (2,3) = index 4
+	// wave group + group id drive the 6-position switch: EXP-C = (2,2) = index 4
 	p.applyParam("patch/temp/tone/3/group", 2)
-	p.applyParam("patch/temp/tone/3/groupid", 3)
+	p.applyParam("patch/temp/tone/3/groupid", 2)
 	if got := p.waves[3].grp.Value(); got != 4 {
 		t.Errorf("wave switch = %d, want 4 (EXP-C)", got)
 	}
@@ -163,10 +163,10 @@ func TestPatchEditorApplyParam(t *testing.T) {
 
 func TestPatchEditorWaveSwitchSends(t *testing.T) {
 	p, out := newTestEditor()
-	p.waves[1].grp.OnChange(3) // EXP-B = group 2, id 2
+	p.waves[1].grp.OnChange(3) // EXP-B = group 2, id 1
 	want := []sent{
 		{"patch/temp/tone/1/group", 2},
-		{"patch/temp/tone/1/groupid", 2},
+		{"patch/temp/tone/1/groupid", 1},
 	}
 	if len(*out) != len(want) {
 		t.Fatalf("send = %v, want %v", *out, want)
@@ -176,8 +176,8 @@ func TestPatchEditorWaveSwitchSends(t *testing.T) {
 			t.Errorf("send[%d] = %v, want %v", i, (*out)[i], w)
 		}
 	}
-	if p.waves[1].group != 2 || p.waves[1].groupID != 2 {
-		t.Errorf("cached group/id = %d/%d, want 2/2", p.waves[1].group, p.waves[1].groupID)
+	if p.waves[1].group != 2 || p.waves[1].groupID != 1 {
+		t.Errorf("cached group/id = %d/%d, want 2/1", p.waves[1].group, p.waves[1].groupID)
 	}
 	// INT-B options after switching to index 1
 	p.waves[2].grp.OnChange(1)

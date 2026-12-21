@@ -285,7 +285,7 @@ match `waveParams` in `cmd/jv1080-cli/params.go`.
 | --- | --- | --- | --- |
 | Tone switch `<Switch>` | `00 00` | 0–1 (OFF, ON) | `switch` |
 | Wave group `<Group>` | `00 01` | 0–2 (INT, PCM card, EXP) | `group` |
-| Wave group ID | `00 02` | 0–127 (INT: 1 = INT-A, 2 = INT-B; card ID; expansion board no.) | `groupid` |
+| Wave group ID | `00 02` | 0–127 (INT: 1 = INT-A, 2 = INT-B; card ID; EXP: board no. 0 = EXP-A, 1 = EXP-B, 2 = EXP-C, 3 = EXP-D) | `groupid` |
 | Wave number `<Number>` | `00 03`–`00 04` # | 0–254 (wave 1–255) | `number` |
 | Wave gain `<Gain>` | `00 05` | 0–3 (-6, 0, +6, +12) | `gain` |
 
