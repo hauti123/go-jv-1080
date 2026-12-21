@@ -2,6 +2,7 @@ package gui
 
 import (
 	"image"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,7 +17,8 @@ import (
 	"go-jv-1080/internal/jv1080"
 )
 
-// newTestSidebar returns a sidebar with a recording OnSelect.
+// newTestSidebar returns a sidebar with a recording OnSelect and all four
+// expansion slots configured, so all 11 group subtabs are visible.
 func newTestSidebar() (*sidebar, *[]sidebarKind, *[]int, *[]int) {
 	var kinds []sidebarKind
 	var groups, numbers []int
@@ -24,6 +26,12 @@ func newTestSidebar() (*sidebar, *[]sidebarKind, *[]int, *[]int) {
 		kinds = append(kinds, kind)
 		groups = append(groups, group)
 		numbers = append(numbers, number)
+	})
+	s.SetExpansionBoards(map[jv1080.Bank]string{
+		jv1080.BankExpA: "SR-JV80-12",
+		jv1080.BankExpB: "SR-JV80-04",
+		jv1080.BankExpC: "SR-JV80-01",
+		jv1080.BankExpD: "SR-JV80-16",
 	})
 	return s, &kinds, &groups, &numbers
 }
@@ -312,6 +320,146 @@ func TestAppApplyLoadInitializesEditor(t *testing.T) {
 	a.applyLoad(loadResult{kind: sidebarPerformance, group: 0, number: 3})
 	if a.sidebar.kind != sidebarPerformance || a.sidebar.selected != 3 {
 		t.Errorf("sidebar after perf select = kind %v number %d, want PERFORMANCE/3", a.sidebar.kind, a.sidebar.selected)
+	}
+}
+
+func TestSidebarExpansionTabsHiddenWithoutConfig(t *testing.T) {
+	s := newSidebar(nil)
+	// no boards configured: only USER..CD-B visible (7 groups)
+	vis := s.visibleGroups()
+	if len(vis) != 7 {
+		t.Fatalf("visible groups = %v, want 7 (USER..CD-B)", vis)
+	}
+	labels := append([]string{}, s.groups[0].Labels...)
+	labels = append(labels, s.groups[1].Labels...)
+	for _, l := range labels {
+		if strings.HasPrefix(l, "XP-") {
+			t.Errorf("unexpected XP tab %q without a configured board", l)
+		}
+	}
+	// a hidden XP group cannot be selected
+	s.setGroup(7)
+	if s.group != 0 {
+		t.Errorf("setGroup(7) with no board: group = %d, want 0 (unchanged)", s.group)
+	}
+}
+
+func TestSidebarSetExpansionBoardsShowsTabs(t *testing.T) {
+	s := newSidebar(nil)
+	s.SetExpansionBoards(map[jv1080.Bank]string{jv1080.BankExpB: "SR-JV80-12"})
+	vis := s.visibleGroups()
+	if len(vis) != 8 { // 7 fixed groups + XP-B
+		t.Fatalf("visible = %v, want 8 groups incl. XP-B", vis)
+	}
+	found := false
+	for _, g := range vis {
+		if g == 8 {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("XP-B (group 8) not visible after SetExpansionBoards")
+	}
+	s.setGroup(8)
+	if s.group != 8 {
+		t.Errorf("setGroup(8): group = %d, want 8", s.group)
+	}
+	if got := s.groupHeader(); got != "SR-JV80-12 · Hip Hop Collection" {
+		t.Errorf("groupHeader = %q, want %q", got, "SR-JV80-12 · Hip Hop Collection")
+	}
+}
+
+func TestSidebarGroupHeader(t *testing.T) {
+	s, _, _, _ := newTestSidebar() // all four XP slots configured
+	s.setGroup(7)                  // XP-A = SR-JV80-12
+	if got := s.groupHeader(); got != "SR-JV80-12 · Hip Hop Collection" {
+		t.Errorf("XP-A header = %q, want %q", got, "SR-JV80-12 · Hip Hop Collection")
+	}
+	// unknown board model: shown as-is
+	s.SetExpansionBoards(map[jv1080.Bank]string{jv1080.BankExpA: "SR-JV80-99"})
+	s.setGroup(7)
+	if got := s.groupHeader(); got != "SR-JV80-99" {
+		t.Errorf("unknown model header = %q, want %q", got, "SR-JV80-99")
+	}
+	// non-expansion groups have no header
+	s.setGroup(0) // USER
+	if got := s.groupHeader(); got != "" {
+		t.Errorf("USER header = %q, want empty", got)
+	}
+	// the header is patch-list only, not shown in the performance tab
+	s.setKind(sidebarPerformance)
+	s.setGroup(7)
+	if got := s.groupHeader(); got != "" {
+		t.Errorf("performance XP-A header = %q, want empty", got)
+	}
+}
+
+func TestSidebarSetGroupAvailableHidesCardTab(t *testing.T) {
+	s, _, _, _ := newTestSidebar()
+	if n := len(s.visibleGroups()); n != 11 {
+		t.Fatalf("visible = %d, want 11", n)
+	}
+	var shown []int
+	s.OnShow = func(kind sidebarKind, group int) { shown = append(shown, group) }
+	// hiding CD-A (group 5) removes its subtab
+	s.SetGroupAvailable(5, false)
+	vis := s.visibleGroups()
+	if len(vis) != 10 {
+		t.Fatalf("visible after hiding CD-A = %v, want 10 groups", vis)
+	}
+	for _, g := range vis {
+		if g == 5 {
+			t.Error("CD-A still visible after SetGroupAvailable(5, false)")
+		}
+	}
+	// selecting the hidden group is ignored
+	s.setGroup(5)
+	if s.group != 0 {
+		t.Errorf("setGroup(5) while hidden: group = %d, want 0", s.group)
+	}
+	// hiding the current group switches to the first visible one + OnShow
+	s.setGroup(6) // CD-B, still visible
+	shown = nil   // setGroup(6) itself reported OnShow(6)
+	s.SetGroupAvailable(6, false)
+	if s.group != 0 {
+		t.Errorf("after hiding current CD-B: group = %d, want 0", s.group)
+	}
+	if len(shown) != 1 || shown[0] != 0 {
+		t.Errorf("OnShow = %v, want [0]", shown)
+	}
+	// non-card groups are not affected by SetGroupAvailable
+	s.SetGroupAvailable(0, false)
+	for _, g := range s.visibleGroups() {
+		if g == 0 {
+			return // USER still visible: OK
+		}
+	}
+	t.Error("USER hidden by SetGroupAvailable(0, false), want unaffected")
+	// showing the cards again restores all 11 tabs
+	s.SetGroupAvailable(5, true)
+	s.SetGroupAvailable(6, true)
+	if n := len(s.visibleGroups()); n != 11 {
+		t.Errorf("visible after re-show = %d, want 11", n)
+	}
+}
+
+func TestAppSetExpansionBoards(t *testing.T) {
+	a := NewApp(nil)
+	// without config: XP tabs hidden
+	if n := len(a.sidebar.visibleGroups()); n != 7 {
+		t.Fatalf("visible = %d, want 7 without config", n)
+	}
+	a.SetExpansionBoards(jv1080.ExpansionConfig{
+		jv1080.BankExpA: "SR-JV80-12",
+		jv1080.BankExpC: "SR-JV80-05",
+	})
+	vis := a.sidebar.visibleGroups()
+	if len(vis) != 9 {
+		t.Fatalf("visible = %v, want 9 groups (7 + XP-A + XP-C)", vis)
+	}
+	a.sidebar.setGroup(7)
+	if got := a.sidebar.groupHeader(); got != "SR-JV80-12 · Hip Hop Collection" {
+		t.Errorf("XP-A header = %q, want %q", got, "SR-JV80-12 · Hip Hop Collection")
 	}
 }
 
