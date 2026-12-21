@@ -100,7 +100,7 @@ type sidebar struct {
 	groups [2]*widget.Tabs // group subtabs, two rows of groupsPerRow
 
 	list layout.List
-	rows []rowTag // one event tag per row of the largest list
+	listTag rowTag // event tag of the whole entry list (pass-through)
 
 	// double-click detection: gesture.Click only counts presses within a
 	// hardcoded 200 ms, which is tighter than the OS double-click rate, so
@@ -138,7 +138,7 @@ func newSidebar(onSelect func(kind sidebarKind, group, number int)) *sidebar {
 		names:   make(map[sidebarKey]string),
 		hidden:  make(map[int]bool),
 		boards:  make(map[jv1080.Bank]string),
-		rows:    make([]rowTag, jv1080.ExpansionPatchCount), // largest list: 256 expansion patches
+
 		list:    layout.List{Axis: layout.Vertical},
 		OnSelect: onSelect,
 	}
@@ -442,36 +442,54 @@ func (s *sidebar) layoutGroupHeader(gtx layout.Context, th *widget.Theme, w int)
 
 // layoutList lays out the entries of the current group in a scrollable
 // list.
+// layoutList lays out the entries of the current group in a scrollable list
+// and handles double-clicks on rows. The whole list has one pass-through
+// event tag (per-row tags inside a layout.List do not get distinct hit
+// areas in Gio, so every press would land on the first row); the clicked
+// row is computed from the press position and the list's scroll offset.
+// Two primary presses on the same row within doubleClickWindow select the
+// entry and report it through OnSelect.
 func (s *sidebar) layoutList(gtx layout.Context, th *widget.Theme, w int) layout.Dimensions {
 	n := s.entryCount()
-	return s.list.Layout(gtx, n, func(gtx layout.Context, i int) layout.Dimensions {
+	dims := s.list.Layout(gtx, n, func(gtx layout.Context, i int) layout.Dimensions {
 		return s.layoutRow(gtx, th, w, i+1)
 	})
-}
-
-// layoutRow lays out one entry row and handles its double-click: two
-// primary presses on the same row within doubleClickWindow select the entry
-// and report it through OnSelect.
-func (s *sidebar) layoutRow(gtx layout.Context, th *widget.Theme, w, number int) layout.Dimensions {
 	rh := gtx.Dp(sidebarRowDp)
-	cs := clip.Rect{Max: image.Pt(w, rh)}.Push(gtx.Ops)
-	event.Op(gtx.Ops, &s.rows[number-1])
+	// pass-through tag over the whole list area, added after the list so it
+	// is on top but does not block the list's scroll gesture
+	cs := clip.Rect{Max: dims.Size}.Push(gtx.Ops)
+	pass := pointer.PassOp{}.Push(gtx.Ops)
+	event.Op(gtx.Ops, &s.listTag)
+	pass.Pop()
 	cs.Pop()
 	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: &s.rows[number-1], Kinds: pointer.Press})
+		ev, ok := gtx.Event(pointer.Filter{Target: &s.listTag, Kinds: pointer.Press})
 		if !ok {
 			break
 		}
-		if e, ok := ev.(pointer.Event); ok && e.Kind == pointer.Press && e.Buttons == pointer.ButtonPrimary {
-			if s.lastClickRow == number && e.Time-s.lastClickTime < doubleClickWindow {
-				s.lastClickRow = 0 // consumed: a third press starts a new pair
-				s.activate(s.kind, s.group, number)
-			} else {
-				s.lastClickRow = number
-				s.lastClickTime = e.Time
-			}
+		e, ok := ev.(pointer.Event)
+		if !ok || e.Kind != pointer.Press || e.Buttons != pointer.ButtonPrimary {
+			continue
+		}
+		number := s.list.Position.First + (int(e.Position.Y)+s.list.Position.Offset)/rh + 1
+		if number < 1 || number > n {
+			continue
+		}
+		if s.lastClickRow == number && e.Time-s.lastClickTime < doubleClickWindow {
+			s.lastClickRow = 0 // consumed: a third press starts a new pair
+			s.activate(s.kind, s.group, number)
+		} else {
+			s.lastClickRow = number
+			s.lastClickTime = e.Time
 		}
 	}
+	return dims
+}
+
+// layoutRow lays out one entry row: number, name and the selection
+// highlight.
+func (s *sidebar) layoutRow(gtx layout.Context, th *widget.Theme, w, number int) layout.Dimensions {
+	rh := gtx.Dp(sidebarRowDp)
 	// row background: the selected entry is highlighted
 	if number == s.selected {
 		sel := th.Lit

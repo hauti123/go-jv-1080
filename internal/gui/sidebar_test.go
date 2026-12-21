@@ -230,6 +230,32 @@ func TestSidebarDoubleClickWindow(t *testing.T) {
 	}
 }
 
+func TestSidebarDoubleClickSelectsClickedRow(t *testing.T) {
+	// row n center y = 78 + (n-1)*16 + 8; click row 5 (y=150)
+	r := new(input.Router)
+	th := widget.DefaultTheme()
+	s, _, _, numbers := newTestSidebar()
+	sidebarFrame(r, s, &th, 300, 400)
+	click(r, 100, 150, time.Second)
+	click(r, 100, 150, time.Second+100*time.Millisecond)
+	sidebarFrame(r, s, &th, 300, 400)
+	if len(*numbers) != 1 || (*numbers)[0] != 5 {
+		t.Errorf("double click on row 5: numbers = %v, want [5]", *numbers)
+	}
+
+	// scrolled two rows down (First=2, Offset=0): row 1 on screen is entry 3
+	*numbers = nil
+	s.list.Position.First = 2
+	s.list.Position.Offset = 0
+	sidebarFrame(r, s, &th, 300, 400)
+	click(r, 100, 86, time.Second+2*time.Second)
+	click(r, 100, 86, time.Second+2*time.Second+100*time.Millisecond)
+	sidebarFrame(r, s, &th, 300, 400)
+	if len(*numbers) != 1 || (*numbers)[0] != 3 {
+		t.Errorf("double click on first visible row while scrolled: numbers = %v, want [3]", *numbers)
+	}
+}
+
 func TestSidebarHideToggle(t *testing.T) {
 	r := new(input.Router)
 	th := widget.DefaultTheme()
