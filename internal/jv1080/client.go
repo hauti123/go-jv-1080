@@ -26,6 +26,11 @@ type Client struct {
 
 	mu       sync.Mutex
 	paramCbs []func(key string, value any)
+
+	// reqMu serializes RQ1/DT1 round trips: the JV-1080 answers data
+	// requests one at a time, and concurrent requests would queue up
+	// on the device and hit the timeout (making the GUI unresponsive).
+	reqMu sync.Mutex
 }
 
 // NewClient returns a client talking to the device with the given device
@@ -43,8 +48,12 @@ func (c *Client) SetTimeout(d time.Duration) { c.timeout = d }
 // DeviceID returns the device ID the client talks to.
 func (c *Client) DeviceID() uint8 { return c.deviceID }
 
-// request sends an RQ1 and waits for the DT1 answer.
+// request sends an RQ1 and waits for the DT1 answer. Requests are
+// serialized (reqMu): concurrent RQ1s would queue on the device and
+// could time out even though the device is alive.
 func (c *Client) request(addr message.Address, size int) (message.DataSet, error) {
+	c.reqMu.Lock()
+	defer c.reqMu.Unlock()
 	req := message.DataRequest{DeviceID: c.deviceID, Address: addr, Size: size}
 	return c.dev.Request(req, c.timeout, func(ds message.DataSet) bool {
 		return len(ds.Data) == size
@@ -61,14 +70,28 @@ func (c *Client) Identity() (message.IdentityReply, error) {
 	return c.dev.RequestIdentity(c.deviceID, c.timeout)
 }
 
+// patchSelect returns the bank select MSB/LSB and the program change value
+// for selecting patch number of a bank on a channel. Expansion boards hold
+// 256 patches: numbers 129-256 live in the board's second half and are
+// selected with LSB+1 (see the bank select table in doc/jv-1080-midi.md).
+func patchSelect(bank Bank, number int) (msb, lsb, program uint8) {
+	msb, lsb = bank.bankSelect()
+	if IsExpansionBank(bank) && number > PatchCount {
+		lsb++
+		number -= PatchCount
+	}
+	return msb, lsb, uint8(util.Clamp(number, 1, PatchCount) - 1)
+}
+
 // SelectPatch sends bank select (CC0/CC32) and program change to select a
-// patch on the given channel (0-15).
+// patch (number 1-128, or 1-256 on expansion boards) on the given channel
+// (0-15).
 func (c *Client) SelectPatch(channel uint8, bank Bank, number int) error {
-	msb, lsb := bank.bankSelect()
+	msb, lsb, program := patchSelect(bank, number)
 	if err := c.dev.SendMessage(controlchange.NewBankSelect(channel, msb, lsb)); err != nil {
 		return err
 	}
-	return c.dev.SendMessage(message.ProgramChange{Channel: channel, Program: uint8(util.Clamp(number, 1, 128) - 1)})
+	return c.dev.SendMessage(message.ProgramChange{Channel: channel, Program: program})
 }
 
 // SelectPerformance sends bank select and program change to select a

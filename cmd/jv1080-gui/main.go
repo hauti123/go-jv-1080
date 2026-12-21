@@ -18,6 +18,7 @@
 //	-innum int     MIDI input port number, used when -in is empty (default 0)
 //	-devid string  device ID in hex (default "10" = unit 17)
 //	-doc string    parameter documentation file for hover overlays (default "doc/param-docs.md")
+//	-config string YAML config file with the installed expansion boards (default "config.yaml")
 //
 // Without a connected device the app still starts and shows the widgets;
 // they then just do not send anything (an error is shown in the status
@@ -49,6 +50,7 @@ var (
 	inNum    = flag.Int("innum", 0, "MIDI input port number (used when -in is empty)")
 	deviceID = flag.String("devid", "10", "device ID in hex")
 	docFile  = flag.String("doc", "doc/param-docs.md", "parameter documentation file for hover overlays")
+	cfgFile  = flag.String("config", "config.yaml", "YAML config file with the installed expansion boards (SR-JV80-xx per slot)")
 )
 
 func main() {
@@ -60,11 +62,24 @@ func main() {
 	}
 	a := gui.NewApp(docs)
 
+	boards, err := jv1080.LoadExpansionConfig(*cfgFile)
+	if err != nil {
+		log.Printf("jv1080-gui: cannot load config %s (%v); no expansion boards configured, XP subtabs hidden", *cfgFile, err)
+	}
+	a.SetExpansionBoards(boards)
+
 	dev, err := midi.OpenDevice(*outName, *inName, *outNum, *inNum)
 	if err != nil {
 		log.Printf("jv1080-gui: cannot open MIDI device (%v); running without device", err)
 	} else {
-		defer dev.Close()
+		// Close the device when the window is closed: app.Main never
+		// returns on desktop, so a deferred Close in main would never run
+		// and the MIDI listener goroutine would keep the process alive.
+		a.OnExit = func() {
+			if err := dev.Close(); err != nil {
+				log.Printf("jv1080-gui: closing MIDI device failed: %v", err)
+			}
+		}
 		// Log all raw MIDI messages sent and received in hex (default on;
 		// disable per direction with LOG_MIDI_RX=0 / LOG_MIDI_TX=0).
 		logRX := midi.LogEnabled("RX")

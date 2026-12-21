@@ -26,6 +26,14 @@ func TestLayoutSmoke(t *testing.T) {
 	if d := k.Layout(gtx, &th); d.Size.X <= 0 || d.Size.Y <= 0 {
 		t.Errorf("knob dims = %v", d.Size)
 	}
+	// a knob with a unit renders too (unit drawn below the knob, centered
+	// between the scale-end ticks, at a smaller font size)
+	k.Unit = "dB"
+	k.Set(0)
+	if d := k.Layout(gtx, &th); d.Size.X <= 0 || d.Size.Y <= 0 {
+		t.Errorf("knob with unit dims = %v", d.Size)
+	}
+	k.Unit = ""
 	sw := NewSwitchKnob("WAVE GRP", "patch/temp/tone/1", []string{"INT-A", "INT-B", "EXP-A", "EXP-B", "EXP-C", "EXP-D"})
 	sw.Set(4)
 	if d := sw.Layout(gtx, &th); d.Size.X <= 0 || d.Size.Y <= 0 {

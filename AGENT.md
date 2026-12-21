@@ -19,6 +19,12 @@ Roland JV-1080 synth editor: MIDI device client + Gio desktop GUI, written in Go
 - **Ask before every commit.** Never commit unprompted.
 - **Low commit count.** One commit per logical change; batch related edits instead of committing per file.
 
+## Issue-driven work (e.g. via implement.ps1)
+- Read the full issue text (title, body, comments) before doing anything else.
+- Explore the relevant code, present a short plan, then **wait for a go-ahead** to implement or for further instructions.
+- If the issue text is very limited or unclear, ask clarifying questions early instead of assuming.
+- As soon as the work branch exists, **create a PR for it** (base: the repo's default branch) and push commits to that branch.
+
 ## Building the executables
 Go module `go-jv-1080` (go.mod: Go 1.24.2+; toolchain here: go1.27.3 windows/amd64).
 

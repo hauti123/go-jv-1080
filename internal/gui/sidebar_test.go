@@ -2,6 +2,7 @@ package gui
 
 import (
 	"image"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,7 +17,8 @@ import (
 	"go-jv-1080/internal/jv1080"
 )
 
-// newTestSidebar returns a sidebar with a recording OnSelect.
+// newTestSidebar returns a sidebar with a recording OnSelect and all four
+// expansion slots configured, so all 11 group subtabs are visible.
 func newTestSidebar() (*sidebar, *[]sidebarKind, *[]int, *[]int) {
 	var kinds []sidebarKind
 	var groups, numbers []int
@@ -24,6 +26,12 @@ func newTestSidebar() (*sidebar, *[]sidebarKind, *[]int, *[]int) {
 		kinds = append(kinds, kind)
 		groups = append(groups, group)
 		numbers = append(numbers, number)
+	})
+	s.SetExpansionBoards(map[jv1080.Bank]string{
+		jv1080.BankExpA: "SR-JV80-12",
+		jv1080.BankExpB: "SR-JV80-04",
+		jv1080.BankExpC: "SR-JV80-01",
+		jv1080.BankExpD: "SR-JV80-16",
 	})
 	return s, &kinds, &groups, &numbers
 }
@@ -64,6 +72,13 @@ func TestSidebarStructure(t *testing.T) {
 	if n := s.entryCount(); n != jv1080.PerformanceCount {
 		t.Errorf("performance entry count = %d, want %d", n, jv1080.PerformanceCount)
 	}
+	// expansion boards hold 256 patches
+	s.setKind(sidebarPatch)
+	s.setGroup(7) // XP-A
+	if n := s.entryCount(); n != jv1080.ExpansionPatchCount {
+		t.Errorf("expansion patch entry count = %d, want %d", n, jv1080.ExpansionPatchCount)
+	}
+	s.setGroup(0)
 }
 
 func TestSidebarRowLabels(t *testing.T) {
@@ -88,10 +103,22 @@ func TestSidebarRowLabels(t *testing.T) {
 	if got := s.rowLabel(sidebarPerformance, 0, 5); got != "005" {
 		t.Errorf("performance USER 005 label = %q, want %q (separate cache)", got, "005")
 	}
-	// expansion banks have no names at all
-	if got := s.rowLabel(sidebarPatch, 7, 1); got != "001" {
-		t.Errorf("XP-A 001 label = %q, want %q", got, "001")
+	// expansion banks show the static board patch names (XP-A = SR-JV80-12)
+	if got := s.rowLabel(sidebarPatch, 7, 1); got != "001 Phat Boyz" {
+		t.Errorf("XP-A 001 label = %q, want %q", got, "001 Phat Boyz")
 	}
+	if got := s.rowLabel(sidebarPatch, 7, 256); got != "256 Perc. Menu" {
+		t.Errorf("XP-A 256 label = %q, want %q", got, "256 Perc. Menu")
+	}
+	// an expansion board without a transcribed patch list shows plain numbers
+	s.SetExpansionBoards(map[jv1080.Bank]string{jv1080.BankExpA: "SR-JV80-01"})
+	if got := s.rowLabel(sidebarPatch, 7, 1); got != "001" {
+		t.Errorf("XP-A (SR-JV80-01) 001 label = %q, want %q", got, "001")
+	}
+	s.SetExpansionBoards(map[jv1080.Bank]string{
+		jv1080.BankExpA: "SR-JV80-12", jv1080.BankExpB: "SR-JV80-04",
+		jv1080.BankExpC: "SR-JV80-01", jv1080.BankExpD: "SR-JV80-16",
+	})
 }
 
 func TestSidebarGroupSwitch(t *testing.T) {
@@ -176,6 +203,56 @@ func TestSidebarDoubleClickSelects(t *testing.T) {
 	sidebarFrame(r, s, &th, 300, 400)
 	if len(*numbers) != 0 {
 		t.Errorf("single click selected %v, want none", *numbers)
+	}
+}
+
+func TestSidebarDoubleClickWindow(t *testing.T) {
+	// two presses 400 ms apart on the same row count as a double click
+	// (Gio's gesture.Click would miss them: its window is 200 ms)
+	r := new(input.Router)
+	th := widget.DefaultTheme()
+	s, kinds, groups, numbers := newTestSidebar()
+	sidebarFrame(r, s, &th, 300, 400)
+	click(r, 100, 86, time.Second)
+	click(r, 100, 86, time.Second+400*time.Millisecond)
+	sidebarFrame(r, s, &th, 300, 400)
+	if len(*numbers) != 1 || (*numbers)[0] != 1 {
+		t.Errorf("double click 400 ms apart: OnSelect numbers = %v, want [1]", *numbers)
+	}
+
+	// presses 600 ms apart do not
+	*kinds, *groups, *numbers = nil, nil, nil
+	click(r, 100, 86+16, time.Second+2*time.Second)
+	click(r, 100, 86+16, time.Second+2*time.Second+600*time.Millisecond)
+	sidebarFrame(r, s, &th, 300, 400)
+	if len(*numbers) != 0 {
+		t.Errorf("clicks 600 ms apart selected %v, want none", *numbers)
+	}
+}
+
+func TestSidebarDoubleClickSelectsClickedRow(t *testing.T) {
+	// row n center y = 78 + (n-1)*16 + 8; click row 5 (y=150)
+	r := new(input.Router)
+	th := widget.DefaultTheme()
+	s, _, _, numbers := newTestSidebar()
+	sidebarFrame(r, s, &th, 300, 400)
+	click(r, 100, 150, time.Second)
+	click(r, 100, 150, time.Second+100*time.Millisecond)
+	sidebarFrame(r, s, &th, 300, 400)
+	if len(*numbers) != 1 || (*numbers)[0] != 5 {
+		t.Errorf("double click on row 5: numbers = %v, want [5]", *numbers)
+	}
+
+	// scrolled two rows down (First=2, Offset=0): row 1 on screen is entry 3
+	*numbers = nil
+	s.list.Position.First = 2
+	s.list.Position.Offset = 0
+	sidebarFrame(r, s, &th, 300, 400)
+	click(r, 100, 86, time.Second+2*time.Second)
+	click(r, 100, 86, time.Second+2*time.Second+100*time.Millisecond)
+	sidebarFrame(r, s, &th, 300, 400)
+	if len(*numbers) != 1 || (*numbers)[0] != 3 {
+		t.Errorf("double click on first visible row while scrolled: numbers = %v, want [3]", *numbers)
 	}
 }
 
@@ -315,11 +392,163 @@ func TestAppApplyLoadInitializesEditor(t *testing.T) {
 	}
 }
 
+func TestSidebarExpansionTabsHiddenWithoutConfig(t *testing.T) {
+	s := newSidebar(nil)
+	// no boards configured: only USER..CD-B visible (7 groups)
+	vis := s.visibleGroups()
+	if len(vis) != 7 {
+		t.Fatalf("visible groups = %v, want 7 (USER..CD-B)", vis)
+	}
+	labels := append([]string{}, s.groups[0].Labels...)
+	labels = append(labels, s.groups[1].Labels...)
+	for _, l := range labels {
+		if strings.HasPrefix(l, "XP-") {
+			t.Errorf("unexpected XP tab %q without a configured board", l)
+		}
+	}
+	// a hidden XP group cannot be selected
+	s.setGroup(7)
+	if s.group != 0 {
+		t.Errorf("setGroup(7) with no board: group = %d, want 0 (unchanged)", s.group)
+	}
+}
+
+func TestSidebarSetExpansionBoardsShowsTabs(t *testing.T) {
+	s := newSidebar(nil)
+	s.SetExpansionBoards(map[jv1080.Bank]string{jv1080.BankExpB: "SR-JV80-12"})
+	vis := s.visibleGroups()
+	if len(vis) != 8 { // 7 fixed groups + XP-B
+		t.Fatalf("visible = %v, want 8 groups incl. XP-B", vis)
+	}
+	found := false
+	for _, g := range vis {
+		if g == 8 {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("XP-B (group 8) not visible after SetExpansionBoards")
+	}
+	s.setGroup(8)
+	if s.group != 8 {
+		t.Errorf("setGroup(8): group = %d, want 8", s.group)
+	}
+	if got := s.groupHeader(); got != "SR-JV80-12 · Hip Hop Collection" {
+		t.Errorf("groupHeader = %q, want %q", got, "SR-JV80-12 · Hip Hop Collection")
+	}
+}
+
+func TestSidebarGroupHeader(t *testing.T) {
+	s, _, _, _ := newTestSidebar() // all four XP slots configured
+	s.setGroup(7)                  // XP-A = SR-JV80-12
+	if got := s.groupHeader(); got != "SR-JV80-12 · Hip Hop Collection" {
+		t.Errorf("XP-A header = %q, want %q", got, "SR-JV80-12 · Hip Hop Collection")
+	}
+	// unknown board model: shown as-is
+	s.SetExpansionBoards(map[jv1080.Bank]string{jv1080.BankExpA: "SR-JV80-42"})
+	s.setGroup(7)
+	if got := s.groupHeader(); got != "SR-JV80-42" {
+		t.Errorf("unknown model header = %q, want %q", got, "SR-JV80-42")
+	}
+	// non-expansion groups have no header
+	s.setGroup(0) // USER
+	if got := s.groupHeader(); got != "" {
+		t.Errorf("USER header = %q, want empty", got)
+	}
+	// the header is patch-list only, not shown in the performance tab
+	s.setKind(sidebarPerformance)
+	s.setGroup(7)
+	if got := s.groupHeader(); got != "" {
+		t.Errorf("performance XP-A header = %q, want empty", got)
+	}
+}
+
+func TestSidebarSetGroupAvailableHidesCardTab(t *testing.T) {
+	s, _, _, _ := newTestSidebar()
+	if n := len(s.visibleGroups()); n != 11 {
+		t.Fatalf("visible = %d, want 11", n)
+	}
+	var shown []int
+	s.OnShow = func(kind sidebarKind, group int) { shown = append(shown, group) }
+	// hiding CD-A (group 5) removes its subtab
+	s.SetGroupAvailable(5, false)
+	vis := s.visibleGroups()
+	if len(vis) != 10 {
+		t.Fatalf("visible after hiding CD-A = %v, want 10 groups", vis)
+	}
+	for _, g := range vis {
+		if g == 5 {
+			t.Error("CD-A still visible after SetGroupAvailable(5, false)")
+		}
+	}
+	// selecting the hidden group is ignored
+	s.setGroup(5)
+	if s.group != 0 {
+		t.Errorf("setGroup(5) while hidden: group = %d, want 0", s.group)
+	}
+	// hiding the current group switches to the first visible one + OnShow
+	s.setGroup(6) // CD-B, still visible
+	shown = nil   // setGroup(6) itself reported OnShow(6)
+	s.SetGroupAvailable(6, false)
+	if s.group != 0 {
+		t.Errorf("after hiding current CD-B: group = %d, want 0", s.group)
+	}
+	if len(shown) != 1 || shown[0] != 0 {
+		t.Errorf("OnShow = %v, want [0]", shown)
+	}
+	// non-card groups are not affected by SetGroupAvailable
+	s.SetGroupAvailable(0, false)
+	for _, g := range s.visibleGroups() {
+		if g == 0 {
+			return // USER still visible: OK
+		}
+	}
+	t.Error("USER hidden by SetGroupAvailable(0, false), want unaffected")
+	// showing the cards again restores all 11 tabs
+	s.SetGroupAvailable(5, true)
+	s.SetGroupAvailable(6, true)
+	if n := len(s.visibleGroups()); n != 11 {
+		t.Errorf("visible after re-show = %d, want 11", n)
+	}
+}
+
+func TestAppSetExpansionBoards(t *testing.T) {
+	a := NewApp(nil)
+	// without config: XP tabs hidden
+	if n := len(a.sidebar.visibleGroups()); n != 7 {
+		t.Fatalf("visible = %d, want 7 without config", n)
+	}
+	a.SetExpansionBoards(jv1080.ExpansionConfig{
+		jv1080.BankExpA: "SR-JV80-12",
+		jv1080.BankExpC: "SR-JV80-05",
+	})
+	vis := a.sidebar.visibleGroups()
+	if len(vis) != 9 {
+		t.Fatalf("visible = %v, want 9 groups (7 + XP-A + XP-C)", vis)
+	}
+	a.sidebar.setGroup(7)
+	if got := a.sidebar.groupHeader(); got != "SR-JV80-12 · Hip Hop Collection" {
+		t.Errorf("XP-A header = %q, want %q", got, "SR-JV80-12 · Hip Hop Collection")
+	}
+}
+
 var errTest = &testError{}
 
 type testError struct{}
 
 func (*testError) Error() string { return "test error" }
+
+func TestAppSelectAbortsNameLoad(t *testing.T) {
+	a := NewApp(nil)
+	a.loadNames(sidebarPatch, 0) // no device: just bumps the generation
+	gen := a.nameGen
+	// a clean editor goes straight to doSelect, which must abort any
+	// in-flight name load so its RQ1 stream cannot stall the selection
+	a.requestSelect(sidebarPatch, 2, 5)
+	if a.nameGen != gen+1 {
+		t.Errorf("nameGen after select = %d, want %d (name load aborted)", a.nameGen, gen+1)
+	}
+}
 
 func TestAppLoadNamesWithoutDevice(t *testing.T) {
 	a := NewApp(nil)

@@ -45,6 +45,7 @@ type Param struct {
 	Min    int       // UI value minimum (for KindBipolar/KindPan: signed)
 	Max    int       // UI value maximum
 	Names  []string  // display names of the wire values (index = wire value), if known (doc/jv-1080-midi.md); nil = plain number
+	Unit   string    // unit shown below the knob (see paramUnits, doc/param-units.md); "" = no unit
 	Offset int       // byte offset within the block (device-internal)
 	Block  string    // "common" or "tone/N" (device-internal)
 	area   message.Address
@@ -62,6 +63,7 @@ type paramSpec struct {
 	min    int
 	max    int
 	names  []string // display names of the wire values (see valueNames)
+	unit   string   // unit shown below the knob (see paramUnits); "" = no unit
 }
 
 // paramSize is the number of wire bytes a parameter occupies.
@@ -107,6 +109,7 @@ func buildTempPatchParams() []paramSpec {
 	var specs []paramSpec
 	add := func(s paramSpec) {
 		s.names = valueNames[valueNamesKey(s.block, s.name)]
+		s.unit = paramUnits[valueNamesKey(s.block, s.name)]
 		specs = append(specs, s)
 	}
 
@@ -317,6 +320,7 @@ func resolveParam(key string) (Param, error) {
 			Min:    spec.min,
 			Max:    spec.max,
 			Names:  spec.names,
+			Unit:   spec.unit,
 			Offset: spec.offset,
 			Block:  spec.block,
 			area:   addr,

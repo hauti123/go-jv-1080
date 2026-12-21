@@ -477,6 +477,91 @@ func TestBoosterKnobsShowDB(t *testing.T) {
 	}
 }
 
+// TestPatchEditorKnobUnits checks that the knobs carry the unit of their
+// parameter (doc/param-units.md) in Knob.Unit, and that EFX PRM knobs get
+// the unit of the current EFX type's parameter kind.
+func TestPatchEditorKnobUnits(t *testing.T) {
+	p, _ := newTestEditor()
+	cases := []struct {
+		key  string
+		unit string
+	}{
+		{"patch/temp/common/tempo", "bpm"},
+		{"patch/temp/common/octave", "oct"},
+		{"patch/temp/common/bendup", "st"},
+		{"patch/temp/common/booster12", "dB"},
+		{"patch/temp/common/hfdamp", "Hz"}, // knob despite its 18 names
+		{"patch/temp/tone/1/gain", "dB"},
+		{"patch/temp/tone/4/pitch/coarse", "st"},
+		{"patch/temp/tone/2/pitch/fine", "cent"},
+		{"patch/temp/tone/1/pitch/velsense", "%"},
+		{"patch/temp/common/level", ""},
+		{"patch/temp/common/pan", ""},
+		{"patch/temp/tone/1/tvf/cutoff", ""},
+		{"patch/temp/tone/1/keylower", ""}, // note names, no unit
+		{"patch/temp/tone/3/keyupper", ""},
+		{"patch/temp/tone/1/fxmdepth", ""},   // knob despite 16 names
+		{"patch/temp/tone/1/ctrl1/dst1", ""}, // knob despite 19 names
+		{"patch/temp/tone/2/ctrl3/dst4", ""},
+	}
+	// hfdamp renders as a knob (knobWithNames) and shows its names in the
+	// readout: 200..8000, BYPASS
+	k := p.knobs["patch/temp/common/hfdamp"]
+	if k == nil {
+		t.Fatal("no knob for hfdamp")
+	}
+	for v, w := range map[int]string{0: "200", 11: "2500", 17: "BYPASS"} {
+		k.Set(v)
+		if got := k.Display(); got != w {
+			t.Errorf("hfdamp Set(%d).Display() = %q, want %q", v, got, w)
+		}
+	}
+	if _, ok := p.dds["patch/temp/common/hfdamp"]; ok {
+		t.Errorf("hfdamp should not be a dropdown anymore")
+	}
+	// FXM depth and controller destinations render as knobs and show
+	// their names in the readout ("6" at 5, "PCH" at 1)
+	kfx := p.knobs["patch/temp/tone/1/fxmdepth"]
+	if kfx == nil {
+		t.Fatal("no knob for fxmdepth")
+	}
+	kfx.Set(5)
+	if got := kfx.Display(); got != "6" {
+		t.Errorf("fxmdepth display at 5 = %q, want 6", got)
+	}
+	kdst := p.knobs["patch/temp/tone/1/ctrl1/dst1"]
+	if kdst == nil {
+		t.Fatal("no knob for ctrl1/dst1")
+	}
+	kdst.Set(1)
+	if got := kdst.Display(); got != "PCH" {
+		t.Errorf("ctrl1/dst1 display at 1 = %q, want PCH", got)
+	}
+	for _, key := range []string{"patch/temp/tone/1/fxmdepth", "patch/temp/tone/2/ctrl3/dst4"} {
+		if _, ok := p.dds[key]; ok {
+			t.Errorf("%s should not be a dropdown anymore", key)
+		}
+	}
+	for _, c := range cases {
+		k, ok := p.knobs[c.key]
+		if !ok {
+			t.Fatalf("no knob for %q", c.key)
+		}
+		if k.Unit != c.unit {
+			t.Errorf("%q: knob unit = %q, want %q", c.key, k.Unit, c.unit)
+		}
+	}
+	// EFX PRM knobs: unit follows the current EFX type's parameter kind
+	// (type 0 = STEREO-EQ: PRM1 = LOW FREQ enum, PRM2 = LOW GAIN in dB)
+	p.applyEFXType(0)
+	if k := p.knobs["patch/temp/common/efxprm1"]; k == nil || k.Unit != "" {
+		t.Errorf("efxprm1 unit after applyEFXType(0) = %q, want \"\"", k.Unit)
+	}
+	if k := p.knobs["patch/temp/common/efxprm2"]; k == nil || k.Unit != "dB" {
+		t.Errorf("efxprm2 unit after applyEFXType(0) = %q, want dB", k.Unit)
+	}
+}
+
 func TestPatchEditorEFXTypeDropdown(t *testing.T) {
 	p, out := newTestEditor()
 	// efxtype is a dropdown, not a knob; the EFX section starts with it
@@ -828,13 +913,18 @@ func TestPatchEditorValueNames(t *testing.T) {
 	if got := fk.Display(); got != "PKG" {
 		t.Errorf("filtertype display at 4 = %q, want PKG", got)
 	}
-	// key range: 128 note names -> dropdown (>6 entries), C4 at 60
-	kd := p.dds["patch/temp/tone/1/keylower"]
-	if kd == nil {
-		t.Fatal("keylower should be a dropdown (128 note names)")
+	// key range: 128 note names, but rendered as a knob (knobWithNames),
+	// C4 at 60
+	kk := p.knobs["patch/temp/tone/1/keylower"]
+	if kk == nil {
+		t.Fatal("keylower should be a knob (knobWithNames), not a dropdown")
 	}
-	if len(kd.Options) != 128 || kd.Options[60] != "C4" {
-		t.Errorf("keylower options len = %d, [60] = %q, want 128, C4", len(kd.Options), kd.Options[60])
+	kk.Set(60)
+	if got := kk.Display(); got != "C4" {
+		t.Errorf("keylower display at 60 = %q, want C4", got)
+	}
+	if _, ok := p.dds["patch/temp/tone/1/keylower"]; ok {
+		t.Error("keylower should not be a dropdown anymore")
 	}
 	// long names -> dropdown: tone delay mode, reverb type
 	if _, ok := p.dds["patch/temp/tone/1/delaymode"]; !ok {

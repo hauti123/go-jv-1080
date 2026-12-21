@@ -230,6 +230,36 @@ type EFXParamSpec struct {
 	Controllable bool
 }
 
+// Unit returns the unit of the parameter's displayed value (shown below the
+// knob in the GUI; see doc/param-units.md): dB for gains, % for feedback,
+// Hz for rates/frequencies, ms for times, st/cent for pitch shifts, deg for
+// phase. "" = no unit (raw values, balances, pan positions, enums,
+// deviation whose unit is not documented).
+func (k EFXParamKind) Unit() string {
+	switch k {
+	case EFXGainDB:
+		return "dB"
+	case EFXFeedback:
+		return "%"
+	case EFXCoarse:
+		return "st"
+	case EFXFINE:
+		return "cent"
+	case EFXRateHz, EFXManualHz:
+		return "Hz"
+	case EFXPreDelay, EFXDelay500, EFXDelay1000, EFXGateTime:
+		return "ms"
+	case EFXPhase:
+		return "deg"
+	default: // EFXRaw, EFXPan, EFXDev, EFXBalance, EFXLvlBalance, EFXEnum
+		return ""
+	}
+}
+
+// Unit returns the unit of the parameter's displayed value (see
+// EFXParamKind.Unit).
+func (s EFXParamSpec) Unit() string { return s.Kind.Unit() }
+
 // clampInt clamps v into [min, max].
 func clampInt(v, min, max int) int {
 	if v < min {

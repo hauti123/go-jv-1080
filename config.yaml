@@ -1,0 +1,16 @@
+# JV-1080 editor configuration.
+#
+# expansion maps each expansion slot (XP-A .. XP-D) of the JV-1080 to the
+# installed SR-JV80 board. Slots without an entry are treated as empty and
+# their subtabs are hidden in the patch list. The board collection names
+# and static 256-patch tables live in one file per board,
+# internal/jv1080/board_sr_jv80_XX.go (registry in internal/jv1080/boards.go);
+# unknown models are shown as-is.
+#
+# The patch lists of expansion boards are static per board and are not
+# read from the device.
+expansion:
+  # XP-A: SR-JV80-01   # Pop Collection
+  # XP-B: SR-JV80-04   # Vintage Synth Collection
+  XP-C: SR-JV80-12   # Hip Hop Collection
+  # XP-D: SR-JV80-16   # Orchestral II Collection
