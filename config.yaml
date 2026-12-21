@@ -10,7 +10,7 @@
 # The patch lists of expansion boards are static per board and are not
 # read from the device.
 expansion:
-  # XP-A: SR-JV80-12   # Hip Hop Collection
+  # XP-A: SR-JV80-01   # Pop Collection
   # XP-B: SR-JV80-04   # Vintage Synth Collection
-  # XP-C: SR-JV80-01   # Pop Collection
+  XP-C: SR-JV80-12   # Hip Hop Collection
   # XP-D: SR-JV80-16   # Orchestral II Collection
