@@ -202,9 +202,10 @@ func TestFileDialogOpenClose(t *testing.T) {
 	if len(b.entries) == 0 {
 		t.Log("no entries in cwd (ok for test)")
 	}
-	// close button at panel (12, 30+16+256+8=310), size 90x22 -> click (50, 320)
-	r.Queue(pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: f32.Pt(120, 360), PointerID: 1, Time: time.Second})
-	r.Queue(pointer.Event{Kind: pointer.Release, Position: f32.Pt(120, 360), PointerID: 1, Time: time.Second + time.Millisecond})
+	// close button: panel (70,40), content wy=70, list ph=244,
+	// button at y=70+16+244+8=338, size 90x22 -> click (120, 349)
+	r.Queue(pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: f32.Pt(120, 349), PointerID: 1, Time: time.Second})
+	r.Queue(pointer.Event{Kind: pointer.Release, Position: f32.Pt(120, 349), PointerID: 1, Time: time.Second + time.Millisecond})
 	dlgFrame(r, b, 600, 400)
 	if b.showFileDlg {
 		t.Error("CLOSE did not close the file dialog")

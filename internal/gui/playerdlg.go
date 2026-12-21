@@ -114,8 +114,10 @@ func (b *playerBar) addDlgHit(id, x, y, w, h, row int) {
 }
 
 // modalFrame draws the dialog panel (deferred, on top of everything) and
-// runs content inside it. px, py is the panel origin in window coords.
-func (b *playerBar) modalFrame(gtx layout.Context, wDp, hDp int, title string, content func(gtx layout.Context, px, py int)) {
+// runs content inside it. lx, ly are the content origin in panel-local
+// coordinates (for drawing), wx, wy the same origin in window coordinates
+// (for hit rects).
+func (b *playerBar) modalFrame(gtx layout.Context, wDp, hDp int, title string, content func(gtx layout.Context, lx, ly, wx, wy int)) {
 	th := b.th
 	m := op.Record(gtx.Ops)
 	// dim the background
@@ -140,21 +142,21 @@ func (b *playerBar) modalFrame(gtx layout.Context, wDp, hDp int, title string, c
 		widget.StrokeRect(gtx, 0, 0, float32(pw), float32(ph), gtx.Dp(unit.Dp(6)), th.Border)
 		cell := gtx.Dp(widget.FontCellDp)
 		widget.Offset(gtx, 12, 10, func() { widget.DrawPixelText(gtx, title, cell) })
-		content(gtx, x+12, y+30)
+		content(gtx, 12, 30, x+12, y+30)
 	})
 	op.Defer(gtx.Ops, m.Stop())
 }
 
-// dlgButton draws one dialog button and records its hit rect (px, py =
-// button origin in window coords).
-func (b *playerBar) dlgButton(gtx layout.Context, id, px, py, w, h int, label string) {
+// dlgButton draws one dialog button at panel-local (lx, ly) and records
+// its hit rect at window coords (wx, wy).
+func (b *playerBar) dlgButton(gtx layout.Context, id, lx, ly, wx, wy, w, h int, label string) {
 	th := b.th
-	widget.FillRect(gtx, float32(px), float32(py), float32(w), float32(h), th.PanelEdge)
-	widget.FillRect(gtx, float32(px)+1, float32(py)+1, float32(w)-2, float32(h)-2, th.PanelBot)
+	widget.FillRect(gtx, float32(lx), float32(ly), float32(w), float32(h), th.PanelEdge)
+	widget.FillRect(gtx, float32(lx)+1, float32(ly)+1, float32(w)-2, float32(h)-2, th.PanelBot)
 	cell := widget.FitCell(gtx, label, w-12)
 	sz := widget.PixelTextSize(label, cell)
-	widget.Offset(gtx, px+(w-sz.X)/2, py+(h-sz.Y)/2, func() { widget.DrawPixelText(gtx, label, cell) })
-	b.addDlgHit(id, px, py, w, h, 0)
+	widget.Offset(gtx, lx+(w-sz.X)/2, ly+(h-sz.Y)/2, func() { widget.DrawPixelText(gtx, label, cell) })
+	b.addDlgHit(id, wx, wy, w, h, 0)
 }
 
 // refreshDir reloads the file dialog's directory listing.
@@ -190,28 +192,28 @@ func (b *playerBar) refreshDir() {
 // layoutFileDlg draws the modal file selection dialog.
 func (b *playerBar) layoutFileDlg(gtx layout.Context) {
 	th := b.th
-	b.modalFrame(gtx, 460, 320, "SELECT MIDI FILE", func(gtx layout.Context, px, py int) {
+	b.modalFrame(gtx, 460, 320, "SELECT MIDI FILE", func(gtx layout.Context, lx, ly, wx, wy int) {
 		pw := gtx.Dp(unit.Dp(460)) - 24
-		ph := gtx.Dp(unit.Dp(320)) - 30 - 34
+		ph := gtx.Dp(unit.Dp(320)) - 30 - 16 - 8 - 22 // content top, dir text, gaps, close button
 		cell := gtx.Dp(widget.FontCellDp)
-		widget.Offset(gtx, px, py, func() { widget.DrawPixelText(gtx, b.dir, cell) })
-		// entry list
-		widget.Offset(gtx, px, py+16, func() {
+		widget.Offset(gtx, lx, ly, func() { widget.DrawPixelText(gtx, b.dir, cell) })
+		// entry list (rows laid out manually so that no widget input
+		// area competes with tagModal; rows are clipped to the box)
+		widget.Offset(gtx, lx, ly+16, func() {
 			widget.FillRect(gtx, 0, 0, float32(pw), float32(ph), th.PanelBot)
 			widget.StrokeRect(gtx, 0, 0, float32(pw), float32(ph), gtx.Dp(unit.Dp(4)), th.PanelEdge)
-			listGtx := gtx
-			listGtx.Constraints.Max = image.Pt(pw, ph)
-			b.fileList.Layout(listGtx, len(b.entries), func(gtx layout.Context, i int) layout.Dimensions {
-				rh := gtx.Dp(unit.Dp(18))
-				b.addDlgHit(dlgActFileRow, px, py+16+i*rh, pw, rh, i)
-				widget.Offset(gtx, 6, (rh-gtx.Dp(widget.FontCellDp)*2)/2, func() {
+			stack := clip.Rect{Max: image.Pt(pw, ph)}.Push(gtx.Ops)
+			rh := gtx.Dp(unit.Dp(18))
+			for i := range b.entries {
+				b.addDlgHit(dlgActFileRow, wx, wy+16+i*rh, pw, rh, i)
+				widget.Offset(gtx, 6, i*rh+(rh-gtx.Dp(widget.FontCellDp)*2)/2, func() {
 					widget.DrawPixelText(gtx, b.entries[i].name, gtx.Dp(widget.FontCellDp))
 				})
-				return layout.Dimensions{Size: image.Pt(pw, rh)}
-			})
+			}
+			stack.Pop()
 		})
 		// close button
-		b.dlgButton(gtx, dlgActClose, px, py+16+ph+8, gtx.Dp(unit.Dp(90)), gtx.Dp(unit.Dp(22)), "CLOSE")
+		b.dlgButton(gtx, dlgActClose, lx, ly+16+ph+8, wx, wy+16+ph+8, gtx.Dp(unit.Dp(90)), gtx.Dp(unit.Dp(22)), "CLOSE")
 	})
 }
 
@@ -247,11 +249,11 @@ func (b *playerBar) autoConfig() player.AutoConfig {
 
 // layoutAutoDlg draws the modal auto-play configuration dialog.
 func (b *playerBar) layoutAutoDlg(gtx layout.Context) {
-	b.modalFrame(gtx, 480, 300, "AUTO PLAY CONFIG", func(gtx layout.Context, px, py int) {
+	b.modalFrame(gtx, 480, 300, "AUTO PLAY CONFIG", func(gtx layout.Context, lx, ly, wx, wy int) {
 		// two columns of dropdowns
 		col := func(dx int, dds ...*widget.Dropdown) {
 			for i, dd := range dds {
-				widget.Offset(gtx, px+dx, py+i*gtx.Dp(unit.Dp(52)), func() {
+				widget.Offset(gtx, lx+dx, ly+i*gtx.Dp(unit.Dp(52)), func() {
 					dd.Layout(gtx, b.th)
 				})
 			}
@@ -259,8 +261,8 @@ func (b *playerBar) layoutAutoDlg(gtx layout.Context) {
 		col(0, b.ddRoot, b.ddMode, b.ddPattern)
 		col(gtx.Dp(unit.Dp(250)), b.ddDir, b.ddLow, b.ddHigh)
 		// buttons: APPLY (generates and selects the auto mode), CLOSE
-		by := py + gtx.Dp(unit.Dp(300)) - 30 - 26
-		b.dlgButton(gtx, dlgActApply, px, by, gtx.Dp(unit.Dp(150)), gtx.Dp(unit.Dp(24)), "APPLY")
-		b.dlgButton(gtx, dlgActClose, px+gtx.Dp(unit.Dp(480))-24-gtx.Dp(unit.Dp(90)), by, gtx.Dp(unit.Dp(90)), gtx.Dp(unit.Dp(24)), "CLOSE")
+		by := ly + gtx.Dp(unit.Dp(300)) - 30 - 26
+		b.dlgButton(gtx, dlgActApply, lx, by, wx, wy+gtx.Dp(unit.Dp(300))-30-26, gtx.Dp(unit.Dp(150)), gtx.Dp(unit.Dp(24)), "APPLY")
+		b.dlgButton(gtx, dlgActClose, lx+gtx.Dp(unit.Dp(480))-24-gtx.Dp(unit.Dp(90)), by, wx+gtx.Dp(unit.Dp(480))-24-gtx.Dp(unit.Dp(90)), wy+gtx.Dp(unit.Dp(300))-30-26, gtx.Dp(unit.Dp(90)), gtx.Dp(unit.Dp(24)), "CLOSE")
 	})
 }
