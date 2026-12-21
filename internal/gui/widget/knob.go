@@ -51,7 +51,7 @@ const (
 type Knob struct {
 	Style KnobStyle
 	Title string // mandatory, written below the scale
-	Unit  string // optional, written in the free space between the scale ends
+	Unit  string // optional, written at a smaller font size in the space directly below the knob, centered between the left and right scale-end ticks
 	Key   string // device parameter key this knob is bound to, e.g. "patch/temp/common/level"
 
 	Min, Max int // value range in UI units (for KnobPan: -64..+63, 0 = C, -64 = L64; for KnobBipolar: signed)
@@ -181,6 +181,11 @@ const KnobDp = knobDp
 
 // titleDp is the height of the title row below the scale in dp.
 const titleDp = 10
+
+// unitCellDp caps the cell size of the unit label below the knob: smaller
+// than the readout's FontCellDp so the unit fits nicely into the gap
+// between the scale-end ticks.
+const unitCellDp = 1.0
 
 // Layout lays out the knob and handles its input.
 func (k *Knob) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
@@ -333,11 +338,17 @@ func (k *Knob) draw(gtx layout.Context, th *Theme, size float64) {
 		DrawPixelText(gtx, val, cell)
 	})
 
-	// optional unit in the free space between the scale ends (bottom gap)
+	// optional unit in the free space directly below the knob (bottom gap),
+	// horizontally centered between the left and right scale-end ticks
+	// (at +/-135 deg, i.e. x = cx +/- 0.298*size), at a smaller font size
 	if k.Unit != "" {
-		us := PixelTextSize(k.Unit, cell)
+		ucell := fitCell(gtx, k.Unit, int(size*0.55))
+		if max := gtx.Dp(unit.Dp(unitCellDp)); ucell > max {
+			ucell = max
+		}
+		us := PixelTextSize(k.Unit, ucell)
 		Offset(gtx, int(cx)-us.X/2, int(cy+size*0.30), func() {
-			DrawPixelText(gtx, k.Unit, cell)
+			DrawPixelText(gtx, k.Unit, ucell)
 		})
 	}
 
