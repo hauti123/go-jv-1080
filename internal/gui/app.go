@@ -376,8 +376,18 @@ drained2:
 	dims := layout.UniformInset(unit.Dp(18)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				// MIDI player header: always visible above the GUI parts
-				return a.bar.Layout(gtx, &a.th)
+				// MIDI player header: always visible above the GUI
+				// parts, as a fixed-width block on the right side
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						// must return the full share so the bar is
+						// placed at the right edge
+						return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, gtx.Dp(unit.Dp(barRow1Dp + barRow2Dp + barRow3Dp)))}
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return a.bar.Layout(gtx, &a.th)
+					}),
+				)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				a.mu.Lock()

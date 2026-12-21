@@ -252,12 +252,14 @@ func (p *Player) SetTempoFactor(f float64) {
 	p.signal()
 }
 
-// Tap registers a tap-tempo tap. From the average interval of the last
-// taps (within 2 s) the tempo factor is set so that the effective BPM
-// matches the tapped BPM.
-func (p *Player) Tap() {
+// Tap registers a tap-tempo tap at the current time.
+func (p *Player) Tap() { p.TapAt(time.Now()) }
+
+// TapAt registers a tap-tempo tap at the given time. From the average
+// interval of the last taps (within 2 s) the tempo factor is set so
+// that the effective BPM matches the tapped BPM.
+func (p *Player) TapAt(now time.Time) {
 	p.mu.Lock()
-	now := time.Now()
 	p.taps = append(p.taps, now)
 	if len(p.taps) > 4 {
 		p.taps = p.taps[len(p.taps)-4:]

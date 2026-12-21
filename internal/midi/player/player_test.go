@@ -176,11 +176,10 @@ func TestTempoFactorAndTap(t *testing.T) {
 		t.Fatalf("BPM = %v, want 240", bpm)
 	}
 	// tap at 120 BPM (500ms interval) -> factor 1
-	p.Tap()
-	time.Sleep(500 * time.Millisecond)
-	p.Tap()
-	time.Sleep(500 * time.Millisecond)
-	p.Tap()
+	base := time.Now()
+	p.TapAt(base)
+	p.TapAt(base.Add(500 * time.Millisecond))
+	p.TapAt(base.Add(1000 * time.Millisecond))
 	if f := p.TempoFactor(); f < 0.9 || f > 1.1 {
 		t.Fatalf("factor after tapping 120 BPM = %v, want ~1", f)
 	}
