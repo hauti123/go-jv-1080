@@ -34,7 +34,9 @@ func barFrame(r *input.Router, b *playerBar, w, h int) {
 func newTestBar() *playerBar {
 	th := widget.DefaultTheme()
 	p := player.New(nil)
-	return newPlayerBar(p, &th)
+	b := newPlayerBar(p, &th)
+	b.useNativePick = false // tests exercise the built-in modal dialog
+	return b
 }
 
 func TestPlayerBarLayoutSmoke(t *testing.T) {

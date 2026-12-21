@@ -229,6 +229,7 @@ func (b *playerBar) loadFile(path string) {
 	song.Name = filepath.Base(path)
 	b.player.SetSong(song)
 	b.source = song.Name
+	b.dir = filepath.Dir(path) // next file dialog starts in this folder
 	b.showFileDlg = false
 	if b.onStatus != nil {
 		b.onStatus(fmt.Sprintf("loaded %s (%s, %d events)", song.Name, formatTime(song.Duration()), len(song.Events)))

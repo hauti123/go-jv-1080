@@ -49,7 +49,10 @@ type playerBar struct {
 	dir         string
 	entries     []fileEntry
 	fileTags    []barTag
-	fileList    layout.List
+	// useNativePick: on Windows the folder button opens the native
+	// file dialog; otherwise (and in tests) the built-in modal dialog
+	// is used.
+	useNativePick bool
 
 	// auto config dialog widgets
 	ddRoot    *widget.Dropdown
@@ -119,8 +122,7 @@ const (
 
 // newPlayerBar returns the player header bound to p.
 func newPlayerBar(p *player.Player, th *widget.Theme) *playerBar {
-	b := &playerBar{player: p, th: th, source: "no file selected"}
-	b.fileList = layout.List{Axis: layout.Vertical}
+	b := &playerBar{player: p, th: th, source: "no file selected", useNativePick: true}
 	roots := make([]string, 12)
 	for i := range roots {
 		roots[i] = player.NoteNames[i]
@@ -200,6 +202,14 @@ func (b *playerBar) handlePress(e pointer.Event) {
 func (b *playerBar) runAction(id int, p image.Point) {
 	switch id {
 	case actOpenFile:
+		if b.useNativePick {
+			if path, handled := pickMIDIFile(b.dir); handled {
+				if path != "" {
+					b.loadFile(path)
+				}
+				break
+			}
+		}
 		b.showFileDlg = true
 		b.refreshDir()
 	case actAutoCfg:
