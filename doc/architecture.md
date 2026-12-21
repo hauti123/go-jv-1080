@@ -62,6 +62,8 @@ device parameter through a path-like key string (e.g.
 │  • Device: ports, send, receive, registered callbacks for     │
 │    unsolicited messages                                       │
 │  • message: serializable structs (RQ1/DT1/CC/PC/NoteOn/...)   │
+│  • player: SMF/auto-play playback engine (used by the GUI's     │
+│    player header via a Sender, i.e. through jv1080.Client)     │
 └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -148,8 +150,9 @@ syntax (`set patch tvf tone 2 cutoff 100`) onto keys.
 | `internal/midi` | MIDI transport: port enumeration, `Device` with send/receive and callback registration, raw message splitting. |
 | `internal/midi/message` | Individual MIDI messages as structs, serializable to/from byte streams (RQ1, DT1, CC, PC, NoteOn, identity). |
 | `internal/midi/sysex`, `internal/midi/controlchange` | SysEx-level and control-change helpers on top of `message`. |
+| `internal/midi/player` | Integrated MIDI player: SMF loading with tempo map (`song.go`), transport engine play/pause/stop/seek/tempo/tap (`player.go`), generated scale/chord/arpeggio sequences (`autoplay.go`). Sends through a `Sender` (the device via `jv1080.Client.SendChannel`). |
 | `internal/jv1080` | JV-1080 parameter address map, `Patch`/`Performance` models and the high-level `Client` (dumps, single reads, single-parameter writes, store). |
-| `internal/gui` | App layer: window, event loop, status line, patch edit screen (`app.go`, `patch.go`); wires widgets to `jv1080.Client`. |
+| `internal/gui` | App layer: window, event loop, status line, MIDI player header (`playerbar.go`, `playerdlg.go`), patch edit screen (`app.go`, `patch.go`); wires widgets to `jv1080.Client`. |
 | `internal/gui/widget` | GUI widgets: `Knob`, `SwitchKnob`, `Toggle`, `Dropdown`, `Tabs`, `TextField` (all with `Key` binding), `Envelope` editor, 5x7 LED font, MK-II theme. No device imports. |
 | `internal/util` | Shared helpers: generic `Clamp[T]`, env-flag parsing (`EnvFlag`). |
 | `cmd/jv1080-gui` | Thin command: flags, MIDI device, raw MIDI logging; starts the app (`internal/gui`). |

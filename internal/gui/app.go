@@ -17,7 +17,14 @@ import (
 
 	"go-jv-1080/internal/gui/widget"
 	"go-jv-1080/internal/jv1080"
+	"go-jv-1080/internal/midi/player"
 )
+
+// channelSender adapts the jv1080 client to the player.Sender interface:
+// raw channel messages are sent straight to the device.
+type channelSender struct{ c *jv1080.Client }
+
+func (s channelSender) Send(msg []byte) error { return s.c.SendChannel(msg) }
 
 // screen is one screen of the app (the patch edit screen). A screen
 // renders itself and applies device-originated parameter updates to its
@@ -45,6 +52,8 @@ type App struct {
 	th      widget.Theme
 	screen  screen
 	sidebar *sidebar
+	player  *player.Player
+	bar     *playerBar
 
 	// pending is a sidebar selection that waits for confirmation because
 	// the current patch has unsaved changes (see the warning dialog).
@@ -117,6 +126,14 @@ func NewApp(docs map[string]string) *App {
 	a.screen = newPatchEditor(a.send, docs)
 	a.sidebar = newSidebar(a.requestSelect)
 	a.sidebar.OnShow = a.loadNames
+	a.player = player.New(nil)
+	a.player.OnChange = func() {
+		if a.w != nil {
+			a.w.Invalidate()
+		}
+	}
+	a.bar = newPlayerBar(a.player, &a.th)
+	a.bar.onStatus = a.setStatus
 	return a
 }
 
@@ -141,6 +158,7 @@ func (a *App) SetDevice(c *jv1080.Client) {
 	a.mu.Lock()
 	a.client = c
 	a.mu.Unlock()
+	a.player.SetSender(channelSender{c})
 	c.OnParameterChange(func(key string, value any) {
 		// The MIDI receive callback runs on the driver's goroutine;
 		// hand the update to the GUI goroutine and wake it up.
@@ -347,15 +365,20 @@ drained:
 		}
 	}
 drained2:
-	if dirty || a.screen.needsFrame() {
+	if dirty || a.screen.needsFrame() || a.bar.needsFrame() {
 		// keep producing frames while there is new data or something
-		// time-based to update (e.g. a pending doc-overlay hover timer)
+		// time-based to update (e.g. a pending doc-overlay hover timer,
+		// or the MIDI player is playing so the progress marker advances)
 		w.Invalidate()
 	}
 
 	paint.Fill(gtx.Ops, a.th.Background)
 	dims := layout.UniformInset(unit.Dp(18)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				// MIDI player header: always visible above the GUI parts
+				return a.bar.Layout(gtx, &a.th)
+			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				a.mu.Lock()
 				s := a.status
@@ -390,10 +413,12 @@ drained2:
 			}),
 		)
 	})
-	// the warning dialog is drawn as a modal overlay on top of everything
+	// the warning dialog and the player modals are drawn as modal overlays
+	// on top of everything
 	if a.pending != nil {
 		a.layoutDialog(gtx)
 	}
+	a.bar.layoutModals(gtx)
 	return dims
 }
 
