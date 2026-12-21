@@ -80,7 +80,8 @@ type sidebarTag struct{}
 // sidebar is the hidable patch/performance browser at the left of the
 // window: a PATCH/PERFORMANCE tab bar, two subtab rows with one subtab per
 // available patch group (USER, PR-A, ... XP-D) and a scrollable list of
-// all patches (128) or performances (32) of the selected group.
+// all patches (128, or 256 on expansion boards) or performances (32) of
+// the selected group.
 // Double-clicking an entry reports it through OnSelect.
 type sidebar struct {
 	visible bool
@@ -120,7 +121,7 @@ func newSidebar(onSelect func(kind sidebarKind, group, number int)) *sidebar {
 		names:   make(map[sidebarKey]string),
 		hidden:  make(map[int]bool),
 		boards:  make(map[jv1080.Bank]string),
-		rows:    make([]gesture.Click, jv1080.PatchCount),
+		rows:    make([]gesture.Click, jv1080.ExpansionPatchCount), // largest list: 256 expansion patches
 		list:    layout.List{Axis: layout.Vertical},
 		OnSelect: onSelect,
 	}
@@ -249,10 +250,14 @@ func (s *sidebar) groupHeader() string {
 }
 
 // entryCount returns the number of entries of the current list: 128
-// patches or 32 performances.
+// patches (256 on expansion boards, which hold two halves of 128) or 32
+// performances.
 func (s *sidebar) entryCount() int {
 	if s.kind == sidebarPerformance {
 		return jv1080.PerformanceCount
+	}
+	if jv1080.IsExpansionBank(sidebarGroups[s.group].bank) {
+		return jv1080.ExpansionPatchCount
 	}
 	return jv1080.PatchCount
 }
@@ -336,12 +341,22 @@ func (s *sidebar) activate(kind sidebarKind, group, number int) {
 	}
 }
 
-// nameFor returns the display name of an entry: the factory name for
-// preset patch banks, the cached device-read name otherwise (empty when
-// unknown).
+// nameFor returns the display name of an entry: the static patch name of
+// the configured expansion board for expansion patch banks, the factory
+// name for preset patch banks, the cached device-read name otherwise (empty
+// when unknown).
 func (s *sidebar) nameFor(kind sidebarKind, group, number int) string {
 	if kind == sidebarPatch {
-		if name, ok := jv1080.PresetPatchName(sidebarGroups[group].bank, number); ok {
+		bank := sidebarGroups[group].bank
+		if jv1080.IsExpansionBank(bank) {
+			if model, ok := s.boards[bank]; ok {
+				if patches := jv1080.BoardPatches(model); number >= 1 && number <= len(patches) {
+					return patches[number-1]
+				}
+			}
+			return ""
+		}
+		if name, ok := jv1080.PresetPatchName(bank, number); ok {
 			return name
 		}
 	}

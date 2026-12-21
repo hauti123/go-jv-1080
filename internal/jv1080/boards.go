@@ -9,36 +9,74 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// expansionBoardNames maps SR-JV80-xx expansion board models to their
-// collection names. The patch contents of a board are fixed (they only
-// change when a different board is installed), so the patch lists of the
-// expansion slots are static data selected by the board configuration
-// instead of being read from the device one by one.
-var expansionBoardNames = map[string]string{
-	"SR-JV80-01": "Pop Collection",
-	"SR-JV80-02": "Orchestral Collection",
-	"SR-JV80-03": "Piano Collection",
-	"SR-JV80-04": "Vintage Synth Collection",
-	"SR-JV80-05": "World Collection",
-	"SR-JV80-06": "Dance Collection",
-	"SR-JV80-07": "Super Sound Set",
-	"SR-JV80-08": "Keyboards of the 60s & 70s Collection",
-	"SR-JV80-09": "Session Collection",
-	"SR-JV80-10": "Bass & Drums Collection",
-	"SR-JV80-11": "Techno Collection",
-	"SR-JV80-12": "Hip Hop Collection",
-	"SR-JV80-13": "Vocal Collection",
-	"SR-JV80-14": "Asia Collection",
-	"SR-JV80-15": "Special FX Collection",
-	"SR-JV80-16": "Orchestral II Collection",
+// ExpansionPatchCount is the number of patches per SR-JV80 expansion
+// board. Each board holds 256 patches, selected in two halves of 128 via
+// bank select LSB 0/1 (see the bank select table in doc/jv-1080-midi.md).
+const ExpansionPatchCount = 256
+
+// ExpansionBoard describes an SR-JV80 expansion board: the model string,
+// the collection name and — once transcribed from Roland's patch listing
+// — the 256 patch names (index 0 = patch 001). The patch contents of a
+// board are fixed (they only change when a different board is installed),
+// so the patch lists of the expansion slots are static data selected by
+// the board configuration instead of being read from the device.
+type ExpansionBoard struct {
+	Model   string
+	Name    string
+	Patches []string // len ExpansionPatchCount when known, nil otherwise
+}
+
+// expansionBoards registers all known boards by model string. Each board
+// table lives in its own file, board_sr_jv80_XX.go.
+var expansionBoards = map[string]ExpansionBoard{
+	"SR-JV80-01": boardSRJV8001,
+	"SR-JV80-02": boardSRJV8002,
+	"SR-JV80-03": boardSRJV8003,
+	"SR-JV80-04": boardSRJV8004,
+	"SR-JV80-05": boardSRJV8005,
+	"SR-JV80-06": boardSRJV8006,
+	"SR-JV80-07": boardSRJV8007,
+	"SR-JV80-08": boardSRJV8008,
+	"SR-JV80-09": boardSRJV8009,
+	"SR-JV80-10": boardSRJV8010,
+	"SR-JV80-11": boardSRJV8011,
+	"SR-JV80-12": boardSRJV8012,
+	"SR-JV80-13": boardSRJV8013,
+	"SR-JV80-14": boardSRJV8014,
+	"SR-JV80-15": boardSRJV8015,
+	"SR-JV80-16": boardSRJV8016,
+	"SR-JV80-17": boardSRJV8017,
+	"SR-JV80-18": boardSRJV8018,
+	"SR-JV80-19": boardSRJV8019,
+	"SR-JV80-97": boardSRJV8097,
+	"SR-JV80-98": boardSRJV8098,
+	"SR-JV80-99": boardSRJV8099,
+}
+
+// Board returns the expansion board for a model string (e.g. "SR-JV80-12").
+// The second return value is false for unknown models.
+func Board(model string) (ExpansionBoard, bool) {
+	b, ok := expansionBoards[model]
+	return b, ok
 }
 
 // BoardName returns the collection name of an expansion board model
 // (e.g. "SR-JV80-12" -> "Hip Hop Collection"). The second return value is
 // false for unknown models; callers can then display the raw model string.
 func BoardName(model string) (string, bool) {
-	name, ok := expansionBoardNames[model]
-	return name, ok
+	b, ok := Board(model)
+	return b.Name, ok
+}
+
+// BoardPatches returns the 256 patch names of an expansion board (index 0 =
+// patch 001), or nil when the board is unknown or its patch list has not
+// been transcribed yet.
+func BoardPatches(model string) []string {
+	b, ok := Board(model)
+	if !ok || len(b.Patches) != ExpansionPatchCount {
+		return nil
+	}
+	return b.Patches
 }
 
 // boardModelRe matches the board model format, e.g. "SR-JV80-12".

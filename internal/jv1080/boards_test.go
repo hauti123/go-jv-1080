@@ -13,11 +13,64 @@ func TestBoardName(t *testing.T) {
 	if name, ok := BoardName("SR-JV80-01"); !ok || name != "Pop Collection" {
 		t.Errorf("BoardName(SR-JV80-01) = %q, %v, want %q, true", name, ok, "Pop Collection")
 	}
-	if _, ok := BoardName("SR-JV80-99"); ok {
-		t.Error("BoardName(SR-JV80-99) ok = true, want false (unknown model)")
+	if _, ok := BoardName("SR-JV80-42"); ok {
+		t.Error("BoardName(SR-JV80-42) ok = true, want false (unknown model)")
 	}
 	if _, ok := BoardName("SR-JV80-1"); ok {
 		t.Error("BoardName(SR-JV80-1) ok = true, want false (bad format)")
+	}
+	if name, ok := BoardName("SR-JV80-99"); !ok || name != "Experience III" {
+		t.Errorf("BoardName(SR-JV80-99) = %q, %v, want %q, true", name, ok, "Experience III")
+	}
+}
+
+func TestBoardRegistry(t *testing.T) {
+	if len(expansionBoards) != 22 {
+		t.Errorf("registered boards = %d, want 22 (SR-JV80-01..19, 97..99)", len(expansionBoards))
+	}
+	for model, b := range expansionBoards {
+		if b.Model != model {
+			t.Errorf("board %q has Model %q", model, b.Model)
+		}
+		if b.Name == "" {
+			t.Errorf("board %q has empty Name", model)
+		}
+		if len(b.Patches) != 0 && len(b.Patches) != ExpansionPatchCount {
+			t.Errorf("board %q has %d patches, want 0 or %d", model, len(b.Patches), ExpansionPatchCount)
+		}
+	}
+	if _, ok := Board("SR-JV80-42"); ok {
+		t.Error("Board(SR-JV80-42) ok = true, want false (unknown model)")
+	}
+}
+
+func TestBoardPatches(t *testing.T) {
+	p := BoardPatches("SR-JV80-12")
+	if len(p) != ExpansionPatchCount {
+		t.Fatalf("BoardPatches(SR-JV80-12) len = %d, want %d", len(p), ExpansionPatchCount)
+	}
+	for i, name := range p {
+		if name == "" {
+			t.Errorf("SR-JV80-12 patch %03d has empty name", i+1)
+		}
+	}
+	want := map[int]string{
+		1: "Phat Boyz", 136: "Happy Piano", 151: "Arrpy Synth", 152: "JUNO Pluck",
+		193: "1234 x4", 226: "Mr.Underhill", 255: "Tom Menu", 256: "Perc. Menu",
+	}
+	for n, w := range want {
+		if p[n-1] != w {
+			t.Errorf("SR-JV80-12 patch %03d = %q, want %q", n, p[n-1], w)
+		}
+	}
+	// boards without a transcribed listing have no patch names
+	for _, m := range []string{"SR-JV80-01", "SR-JV80-19", "SR-JV80-99"} {
+		if got := BoardPatches(m); got != nil {
+			t.Errorf("BoardPatches(%s) = %d entries, want nil", m, len(got))
+		}
+	}
+	if got := BoardPatches("SR-JV80-42"); got != nil {
+		t.Errorf("BoardPatches(unknown) = %v, want nil", got)
 	}
 }
 

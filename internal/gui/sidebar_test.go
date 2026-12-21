@@ -72,6 +72,13 @@ func TestSidebarStructure(t *testing.T) {
 	if n := s.entryCount(); n != jv1080.PerformanceCount {
 		t.Errorf("performance entry count = %d, want %d", n, jv1080.PerformanceCount)
 	}
+	// expansion boards hold 256 patches
+	s.setKind(sidebarPatch)
+	s.setGroup(7) // XP-A
+	if n := s.entryCount(); n != jv1080.ExpansionPatchCount {
+		t.Errorf("expansion patch entry count = %d, want %d", n, jv1080.ExpansionPatchCount)
+	}
+	s.setGroup(0)
 }
 
 func TestSidebarRowLabels(t *testing.T) {
@@ -96,10 +103,22 @@ func TestSidebarRowLabels(t *testing.T) {
 	if got := s.rowLabel(sidebarPerformance, 0, 5); got != "005" {
 		t.Errorf("performance USER 005 label = %q, want %q (separate cache)", got, "005")
 	}
-	// expansion banks have no names at all
-	if got := s.rowLabel(sidebarPatch, 7, 1); got != "001" {
-		t.Errorf("XP-A 001 label = %q, want %q", got, "001")
+	// expansion banks show the static board patch names (XP-A = SR-JV80-12)
+	if got := s.rowLabel(sidebarPatch, 7, 1); got != "001 Phat Boyz" {
+		t.Errorf("XP-A 001 label = %q, want %q", got, "001 Phat Boyz")
 	}
+	if got := s.rowLabel(sidebarPatch, 7, 256); got != "256 Perc. Menu" {
+		t.Errorf("XP-A 256 label = %q, want %q", got, "256 Perc. Menu")
+	}
+	// an expansion board without a transcribed patch list shows plain numbers
+	s.SetExpansionBoards(map[jv1080.Bank]string{jv1080.BankExpA: "SR-JV80-01"})
+	if got := s.rowLabel(sidebarPatch, 7, 1); got != "001" {
+		t.Errorf("XP-A (SR-JV80-01) 001 label = %q, want %q", got, "001")
+	}
+	s.SetExpansionBoards(map[jv1080.Bank]string{
+		jv1080.BankExpA: "SR-JV80-12", jv1080.BankExpB: "SR-JV80-04",
+		jv1080.BankExpC: "SR-JV80-01", jv1080.BankExpD: "SR-JV80-16",
+	})
 }
 
 func TestSidebarGroupSwitch(t *testing.T) {
@@ -376,10 +395,10 @@ func TestSidebarGroupHeader(t *testing.T) {
 		t.Errorf("XP-A header = %q, want %q", got, "SR-JV80-12 · Hip Hop Collection")
 	}
 	// unknown board model: shown as-is
-	s.SetExpansionBoards(map[jv1080.Bank]string{jv1080.BankExpA: "SR-JV80-99"})
+	s.SetExpansionBoards(map[jv1080.Bank]string{jv1080.BankExpA: "SR-JV80-42"})
 	s.setGroup(7)
-	if got := s.groupHeader(); got != "SR-JV80-99" {
-		t.Errorf("unknown model header = %q, want %q", got, "SR-JV80-99")
+	if got := s.groupHeader(); got != "SR-JV80-42" {
+		t.Errorf("unknown model header = %q, want %q", got, "SR-JV80-42")
 	}
 	// non-expansion groups have no header
 	s.setGroup(0) // USER

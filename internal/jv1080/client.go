@@ -61,14 +61,28 @@ func (c *Client) Identity() (message.IdentityReply, error) {
 	return c.dev.RequestIdentity(c.deviceID, c.timeout)
 }
 
+// patchSelect returns the bank select MSB/LSB and the program change value
+// for selecting patch number of a bank on a channel. Expansion boards hold
+// 256 patches: numbers 129-256 live in the board's second half and are
+// selected with LSB+1 (see the bank select table in doc/jv-1080-midi.md).
+func patchSelect(bank Bank, number int) (msb, lsb, program uint8) {
+	msb, lsb = bank.bankSelect()
+	if IsExpansionBank(bank) && number > PatchCount {
+		lsb++
+		number -= PatchCount
+	}
+	return msb, lsb, uint8(util.Clamp(number, 1, PatchCount) - 1)
+}
+
 // SelectPatch sends bank select (CC0/CC32) and program change to select a
-// patch on the given channel (0-15).
+// patch (number 1-128, or 1-256 on expansion boards) on the given channel
+// (0-15).
 func (c *Client) SelectPatch(channel uint8, bank Bank, number int) error {
-	msb, lsb := bank.bankSelect()
+	msb, lsb, program := patchSelect(bank, number)
 	if err := c.dev.SendMessage(controlchange.NewBankSelect(channel, msb, lsb)); err != nil {
 		return err
 	}
-	return c.dev.SendMessage(message.ProgramChange{Channel: channel, Program: uint8(util.Clamp(number, 1, 128) - 1)})
+	return c.dev.SendMessage(message.ProgramChange{Channel: channel, Program: program})
 }
 
 // SelectPerformance sends bank select and program change to select a
