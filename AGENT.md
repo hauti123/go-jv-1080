@@ -24,6 +24,15 @@ Roland JV-1080 synth editor: MIDI device client + Gio desktop GUI, written in Go
 - Explore the relevant code, present a short plan, then **wait for a go-ahead** to implement or for further instructions.
 - If the issue text is very limited or unclear, ask clarifying questions early instead of assuming.
 - As soon as the work branch exists, **create a PR for it** (base: the repo's default branch) and push commits to that branch.
+- When given the command "task done, wrap up" do the following steps
+  - Commit and push everything that's not yet on the PR
+  - Merge the PR
+  - Close the issue
+    - add a comment what has been changed
+    - link the PR
+  - cleanup the work tree
+  - finish the session
+  - quit vibe
 
 ## Building the executables
 Go module `go-jv-1080` (go.mod: Go 1.24.2+; toolchain here: go1.27.3 windows/amd64).
