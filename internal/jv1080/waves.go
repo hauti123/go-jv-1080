@@ -2,497 +2,85 @@ package jv1080
 
 import "fmt"
 
-// Waveform names of the JV-1080 internal wave groups, transcribed from
-// doc/preset-names.md ("Waveform List - Internal A (INT-A, 255 waves)"
-// and "Waveform List - Internal B (INT-B, 193 waves)"). Index 0 of each
-// slice is wave number 1. The expansion boards (EXP-A..D) have no
-// factory names in the documentation, only wave numbers.
-
-var waveNamesIntA = []string{
-	"Ac Piano1 A",
-	"Ac Piano1 B",
-	"Ac Piano1 C",
-	"Ac Piano2 pA",
-	"Ac Piano2 pB",
-	"Ac Piano2 pC",
-	"Ac Piano2 1A",
-	"Ac Piano2 1B",
-	"Ac Piano2 1C",
-	"Piano Thump",
-	"Piano Up TH",
-	"MKS-20 P3 A",
-	"MKS-20 P3 B",
-	"MKS-20 P3 C",
-	"SA Rhodes 1A",
-	"SA Rhodes 1B",
-	"SA Rhodes 1C",
-	"SA Rhodes 2A",
-	"SA Rhodes 2B",
-	"SA Rhodes 2C",
-	"E.Piano 1A",
-	"E.Piano 1B",
-	"E.Piano 1C",
-	"E.Piano 2A",
-	"E.Piano 2B",
-	"E.Piano 2C",
-	"E.Piano 3A",
-	"E.Piano 3B",
-	"E.Piano 3C",
-	"MK-80 EP A",
-	"MK-80 EP B",
-	"MK-80 EP C",
-	"D-50 EP A",
-	"D-50 EP B",
-	"D-50 EP C",
-	"Celesta",
-	"Music Box",
-	"Clav 1A",
-	"Clav 1B",
-	"Clav 1C",
-	"Organ 1",
-	"Jazz Organ 1",
-	"Jazz Organ 2",
-	"Organ 2",
-	"Organ 3",
-	"Organ 4",
-	"Rock Organ",
-	"Dist. Organ",
-	"Rot.Org Slw",
-	"Rot.Org Fst",
-	"Pipe Organ",
-	"Nylon Gtr A",
-	"Nylon Gtr B",
-	"Nylon Gtr C",
-	"6-Str Gtr A",
-	"6-Str Gtr B",
-	"6-Str Gtr C",
-	"Gtr Harm A",
-	"Gtr Harm B",
-	"Gtr Harm C",
-	"Comp Gtr A",
-	"Comp Gtr B",
-	"Comp Gtr C",
-	"Comp Gtr A+",
-	"Mute Gtr 1",
-	"Mute Gtr 2A",
-	"Mute Gtr 2B",
-	"Mute Gtr 2C",
-	"Pop Strat A",
-	"Pop Strat B",
-	"Pop Strat C",
-	"Jazz Gtr A",
-	"Jazz Gtr B",
-	"Jazz Gtr C",
-	"JC Strat A",
-	"JC Strat B",
-	"JC Strat C",
-	"JC Strat A+",
-	"JC Strat B+",
-	"JC Strat C+",
-	"Clean Gtr A",
-	"Clean Gtr B",
-	"Clean Gtr C",
-	"Stratus A",
-	"Stratus B",
-	"Stratus C",
-	"OD Gtr A",
-	"OD Gtr B",
-	"OD Gtr C",
-	"OD Gtr A+",
-	"Heavy Gtr A",
-	"Heavy Gtr B",
-	"Heavy Gtr C",
-	"Heavy Gtr A+",
-	"Heavy Gtr B+",
-	"Heavy Gtr C+",
-	"PowerChord A",
-	"PowerChord B",
-	"PowerChord C",
-	"EG Harm",
-	"Gt.FretNoise",
-	"Syn Gtr A",
-	"Syn Gtr B",
-	"Syn Gtr C",
-	"Harp 1A",
-	"Harp 1B",
-	"Harp 1C",
-	"Banjo A",
-	"Banjo B",
-	"Banjo C",
-	"Sitar A",
-	"Sitar B",
-	"Sitar C",
-	"Dulcimer A",
-	"Dulcimer B",
-	"Dulcimer C",
-	"Shamisen A",
-	"Shamisen B",
-	"Shamisen C",
-	"Koto A",
-	"Koto B",
-	"Koto C",
-	"Pick Bass A",
-	"Pick Bass B",
-	"Pick Bass C",
-	"Fingend Bs A",
-	"Fingend Bs B",
-	"Fingend Bs C",
-	"E.Bass",
-	"Fretless A",
-	"Fretless B",
-	"Fretless C",
-	"UprightBs 1",
-	"UprightBs 2A",
-	"UprightBs 2B",
-	"UprightBs 2C",
-	"Slap Bass 1",
-	"Slap & Pop",
-	"Slap Bass 2",
-	"Slap Bass 3",
-	"Jz.Bs Thumb",
-	"Jz.Bs Slap 1",
-	"Jz.Bs Slap 2",
-	"Jz.Bs Slap 3",
-	"Jz.Bs Pop",
-	"Syn Bass A",
-	"Syn Bass C",
-	"Mini Bs 1A",
-	"Mini Bs 1B",
-	"Mini Bs 1C",
-	"Mini Bs 2",
-	"Mini Bs 2+",
-	"MC-202 Bs A",
-	"MC-202 Bs B",
-	"MC-202 Bs C",
-	"Flute 1A",
-	"Flute 1B",
-	"Flute 1C",
-	"Blow Pipe",
-	"Bottle",
-	"Shakuhachi",
-	"Clarinet A",
-	"Clarinet B",
-	"Clarinet C",
-	"Oboe mf A",
-	"Oboe mf B",
-	"Oboe mf C",
-	"Sop.Sax mf A",
-	"Sop.Sax mf B",
-	"Sop.Sax mf C",
-	"Alto Sax 1A",
-	"Alto Sax 1B",
-	"Alto Sax 1C",
-	"Tenor Sax A",
-	"Tenor Sax B",
-	"Tenor Sax C",
-	"Bari.Sax f A",
-	"Bari.Sax f B",
-	"Bari.Sax f C",
-	"Harmonica A",
-	"Harmonica B",
-	"Harmonica C",
-	"Chanter",
-	"Tpt Sect. A",
-	"Tpt Sect. B",
-	"Tpt Sect. C",
-	"Trumpet 1A",
-	"Trumpet 1B",
-	"Trumpet 1C",
-	"Trumpet 2A",
-	"Trumpet 2B",
-	"Trumpet 2C",
-	"HarmonMute1A",
-	"HarmonMute1B",
-	"HarmonMute1C",
-	"Trombone 1",
-	"French 1A",
-	"French 1C",
-	"F.Horns A",
-	"F.Horns B",
-	"F.Horns C",
-	"Violin A",
-	"Violin B",
-	"Violin C",
-	"Cello A",
-	"Cello B",
-	"Cello C",
-	"ST.Strings-R",
-	"ST.Strings-L",
-	"MonoStringsA",
-	"MonoStringsC",
-	"Pizz",
-	"JP Strings1A",
-	"JP Strings1B",
-	"JP Strings1C",
-	"JP Strings2A",
-	"JP Strings2B",
-	"JP Strings2C",
-	"Soft Pad A",
-	"Soft Pad B",
-	"Soft Pad C",
-	"Fantasynth A",
-	"Fantasynth B",
-	"Fantasynth C",
-	"D-50 HeavenA",
-	"D-50 HeavenB",
-	"D-50 HeavenC",
-	"Fine Wine",
-	"D-50 Brass A",
-	"D-50 Brass B",
-	"D-50 Brass C",
-	"D-50 BrassA+",
-	"DualSquare A",
-	"DualSquare C",
-	"DualSquareA+",
-	"Pop Voice",
-	"Syn Vox 1",
-	"Syn Vox 2",
-	"Voice Aahs A",
-	"Voice Aahs B",
-	"Voice Aahs C",
-	"Voice Oohs1A",
-	"Voice Oohs1B",
-	"Voice Oohs1C",
-	"Voice Oohs2A",
-	"Voice Oohs2B",
-	"Voice Oohs2C",
-	"Voice Breath",
-	"Male Ooh A",
-	"Male Ooh B",
-	"Male Ooh C",
-	"Org Vox A",
-	"Org Vox B",
-	"Org Vox C",
-	"Vox Noise",
-}
-
-var waveNamesIntB = []string{
-	"Kalimba",
-	"Marimba Wave",
-	"Log Drum",
-	"Vibes",
-	"Bottle Hit",
-	"Glockenspiel",
-	"Tubular",
-	"Steel Drums",
-	"Fanta Bell A",
-	"Fanta Bell B",
-	"Fanta Bell C",
-	"FantaBell A+",
-	"Org Bell",
-	"Agogo",
-	"DIGI Bell 1",
-	"DIGI Bell 1+",
-	"DIGI Chime",
-	"Wave Scan",
-	"Wire String",
-	"2.2 Bellwave",
-	"2.2 Vibwave",
-	"Spark VOX",
-	"MMM VOX",
-	"Lead Wave",
-	"Synth Reed",
-	"Synth Saw 1",
-	"Synth Saw 2",
-	"Syn Saw 2inv",
-	"Synth Saw 3",
-	"JP-8 Saw A",
-	"JP-8 Saw B",
-	"JP-8 Saw C",
-	"P5 Saw A",
-	"P5 Saw B",
-	"P5 Saw C",
-	"D-50 Saw A",
-	"D-50 Saw B",
-	"D-50 Saw C",
-	"Synth Square",
-	"JP-8 SquareA",
-	"JP-8 SquareB",
-	"JP-8 SquareC",
-	"Synth Pulse1",
-	"Synth Pulse2",
-	"Triangle",
-	"Sine",
-	"Org Click",
-	"White Noise",
-	"Pink Noise",
-	"Metal Wind",
-	"Wind Agogo",
-	"Feedbackwave",
-	"Spectrum",
-	"BreathNoise",
-	"Rattles",
-	"Ice Rain",
-	"Tin Wave",
-	"Anklungs",
-	"Wind Chimes",
-	"Orch. Hit",
-	"Tekno Hit",
-	"Back Hit",
-	"Philly Hit",
-	"Scratch 1",
-	"Scratch 2",
-	"Scratch 3",
-	"Natural SN1",
-	"Natural SN2",
-	"Piccolo SN",
-	"Ballad SN",
-	"SN Roll",
-	"808 SN",
-	"Brush Slap",
-	"Brush Swish",
-	"Brush Roll",
-	"Dry Stick",
-	"Side Stick",
-	"Lite Kick",
-	"Hybrid Kick1",
-	"Hybrid Kick2",
-	"Old Kick",
-	"Verb Kick",
-	"Round Kick",
-	"808 Kick",
-	"Verb Tom Hi",
-	"Verb Tom Lo",
-	"Dry Tom Hi",
-	"Dry Tom Lo",
-	"Cl HiHat 1",
-	"Cl HiHat 2",
-	"Op HiHat",
-	"Pedal HiHat",
-	"606 HiHat Cl",
-	"606 HiHat Op",
-	"808 Claps",
-	"Hand Claps",
-	"Finger Snaps",
-	"Ride 1",
-	"Ride 2",
-	"Ride Bell 1",
-	"Crash 1",
-	"China Cym",
-	"Cowbell 1",
-	"Wood Block",
-	"Claves",
-	"Bongo Hi",
-	"Bongo Lo",
-	"Cga Open Hi",
-	"Cga Open Lo",
-	"Cga Mute Hi",
-	"Cga Mute Lo",
-	"Cga Slap",
-	"Timbale",
-	"Cabasa Up",
-	"Cabasa Down",
-	"Cabasa Cut",
-	"Maracas",
-	"Long Guiro",
-	"Tambourine",
-	"Open Triangl",
-	"Cuica",
-	"Vibraslap",
-	"Timpani",
-	"Applause",
-	"REV Orch.Hit",
-	"REV TeknoHit",
-	"REV Back Hit",
-	"REV PhillHit",
-	"REV Steel DR",
-	"REV Tin Wave",
-	"REV NatrlSN1",
-	"REV NatrlSN2",
-	"REV PiccloSN",
-	"REV BalladSN",
-	"REV Side Stk",
-	"REV SN Roll",
-	"REV Brush 1",
-	"REV Brush 2",
-	"REV Brush 3",
-	"REV LiteKick",
-	"REV HybridK1",
-	"REV HybridK2",
-	"REV Old Kick",
-	"REV Timpani",
-	"REV VerbTomH",
-	"REV VerbTomL",
-	"REV DryTom H",
-	"REV DryTom M",
-	"REV ClHiHat1",
-	"REV ClHiHat2",
-	"REV Op HiHat",
-	"REV Pedal HH",
-	"REV 606HH Cl",
-	"REV 606HH Op",
-	"REV Ride",
-	"REV Cup",
-	"REV Crash 1",
-	"REV China",
-	"REV DrySick",
-	"REV RealCLP",
-	"REV FingSnap",
-	"REV Cowbell",
-	"REV WoodBlick",
-	"REV Clve",
-	"REV Conga",
-	"REV Tamb",
-	"REV Maracas",
-	"REV Guiro",
-	"REV Cuica",
-	"REV Metro",
-	"Loop 1",
-	"Loop 2",
-	"Loop 3",
-	"Loop 4",
-	"Loop 5",
-	"Loop 6",
-	"Loop 7",
-	"R8 Click",
-	"Metronome 1",
-	"Metronome 2",
-	"MC500 Beep 1",
-	"MC500 Beep 2",
-	"Low Saw",
-	"Low Saw inv",
-	"Low P5 Saw",
-	"Low Pulse 1",
-	"Low Pulse 2",
-	"Low Square",
-	"Low Sine",
-	"Low Triangle",
-	"Low White NZ",
-	"Low Pink NZ",
-	"DC",
-}
+// Wave names of the JV-1080 wave groups. The internal groups INT-A/INT-B
+// are transcribed from doc/preset-names.md ("Waveform List - Internal A
+// (INT-A, 255 waves)" and "Waveform List - Internal B (INT-B, 193 waves)")
+// and live in waves_int_a.go / waves_int_b.go; index 0 of each slice is
+// wave number 1. Expansion boards (EXP) have no factory names in the
+// JV-1080 documentation, only wave numbers; wave lists transcribed from
+// the board's own listing PDF live in one file per board model,
+// waves_sr_jv80_XX.go, and are selected by the board number (the wire
+// wave group ID of an EXP tone), see ExpansionWaveNames.
 
 // WaveSource is one selectable wave group of a tone: the wave group
-// (0 = INT, 1 = PCM card, 2 = EXP) and the wave group ID (for INT:
-// 1 = INT-A, 2 = INT-B; for EXP: the expansion board number 1-4 = A-D,
-// per doc/patch-edit-mode-structure.md).
+// (0 = INT, 1 = PCM card, 2 = EXP). For INT the wave group ID (tone
+// offset 0x02) is 1 = INT-A, 2 = INT-B. For EXP the wire wave group ID is
+// the SR-JV80 board number (e.g. 12 for an SR-JV80-12), per
+// doc/patch-edit-mode-structure.md ("expansion board no."); the slot
+// letter EXP-A..D shown in the UI is the slot the config assigns to that
+// board model.
 type WaveSource struct {
 	Label   string // display label, e.g. "INT-A"
 	Group   int    // wave group (tone offset 0x01): 0 = INT, 2 = EXP
-	GroupID int    // wave group ID (tone offset 0x02)
+	Slot    int    // for EXP (Group 2): slot index 0-3 = XP-A..XP-D
 }
 
 // WaveSources are the six wave sources selectable on the patch editor:
-// the two internal groups and the four expansion boards.
+// the two internal groups and the four expansion slots.
 var WaveSources = [6]WaveSource{
-	{Label: "INT-A", Group: 0, GroupID: 1},
-	{Label: "INT-B", Group: 0, GroupID: 2},
-	{Label: "EXP-A", Group: 2, GroupID: 1},
-	{Label: "EXP-B", Group: 2, GroupID: 2},
-	{Label: "EXP-C", Group: 2, GroupID: 3},
-	{Label: "EXP-D", Group: 2, GroupID: 4},
+	{Label: "INT-A", Group: 0},
+	{Label: "INT-B", Group: 0},
+	{Label: "EXP-A", Group: 2, Slot: 0},
+	{Label: "EXP-B", Group: 2, Slot: 1},
+	{Label: "EXP-C", Group: 2, Slot: 2},
+	{Label: "EXP-D", Group: 2, Slot: 3},
 }
 
-// WaveSourceIndex returns the index of the wave source with the given
-// group and group ID, or -1 if it is not one of the six selectable
-// sources (e.g. a PCM card group).
-func WaveSourceIndex(group, groupID int) int {
-	for i, s := range WaveSources {
-		if s.Group == group && s.GroupID == groupID {
-			return i
+// WaveSourceIndex returns the index of the wave source for a device wave
+// group / wave group ID pair, or -1 if it is not one of the six selectable
+// sources (e.g. a PCM card group). For EXP tones the wire group ID is the
+// board number; the slot is looked up in the expansion config, so an EXP
+// wave only resolves when its board is configured (e.g. groupID 12 with
+// XP-C: SR-JV80-12 configured -> index 4 "EXP-C").
+func WaveSourceIndex(cfg ExpansionConfig, group, groupID int) int {
+	switch group {
+	case 0:
+		if groupID == 1 {
+			return 0
+		}
+		if groupID == 2 {
+			return 1
+		}
+	case 2:
+		model := BoardModelForNumber(groupID)
+		for i, slot := range ExpansionSlots {
+			if cfg[slot] == model {
+				return 2 + i
+			}
 		}
 	}
 	return -1
+}
+
+// DeviceWaveSource returns the wave group / wave group ID pair to send to
+// the device for the wave source at position pos (0-5) of WaveSources.
+// For EXP slots the group ID is the configured board's number (e.g.
+// "SR-JV80-12" -> 12); for an unconfigured slot it falls back to the slot
+// index.
+func DeviceWaveSource(cfg ExpansionConfig, pos int) (group, groupID int) {
+	if pos < 0 || pos >= len(WaveSources) {
+		return 0, 1
+	}
+	src := WaveSources[pos]
+	if src.Group != 2 {
+		return 0, pos + 1 // INT-A = 1, INT-B = 2
+	}
+	if model, ok := cfg[ExpansionSlots[src.Slot]]; ok {
+		if n := BoardNumber(model); n != 0 {
+			return 2, n
+		}
+	}
+	return 2, src.Slot
 }
 
 // WaveSourceAt returns the wave source at index i (0-5).
@@ -507,10 +95,25 @@ func WaveCount(group, groupID int) int {
 	return 255
 }
 
+// ExpansionWaveNames returns the wave name list of the expansion board
+// with the given wire wave group ID (the board number, e.g. 12 for
+// SR-JV80-12). It returns nil when the board is unknown or its wave list
+// has not been transcribed yet. Add a new board by dropping its
+// waves_sr_jv80_XX.go file into this package and setting Waves in its
+// board_sr_jv80_XX.go entry.
+func ExpansionWaveNames(groupID int) []string {
+	b, ok := Board(BoardModelForNumber(groupID))
+	if !ok {
+		return nil
+	}
+	return b.Waves
+}
+
 // WaveName returns the factory name of a wave (number 1-255) in the
-// given wave group. The second return value is false when the group has
-// no documented names (PCM card, EXP boards) or the number is out of
-// range.
+// given wave group. For EXP tones the group ID is the board number and
+// resolves through the board registry. The second return value is false
+// when the group has no documented names (PCM card, unknown EXP board)
+// or the number is out of range.
 func WaveName(group, groupID, number int) (string, bool) {
 	var names []string
 	switch {
@@ -518,10 +121,12 @@ func WaveName(group, groupID, number int) (string, bool) {
 		names = waveNamesIntA
 	case group == 0 && groupID == 2:
 		names = waveNamesIntB
+	case group == 2:
+		names = ExpansionWaveNames(groupID)
 	default:
 		return "", false
 	}
-	if number < 1 || number > len(names) {
+	if len(names) == 0 || number < 1 || number > len(names) {
 		return "", false
 	}
 	return names[number-1], true
@@ -530,7 +135,7 @@ func WaveName(group, groupID, number int) (string, bool) {
 // WaveOptions returns the dropdown entries for a wave group: one entry
 // per wave, "001 Ac Piano1 A" style with the zero-padded wave number
 // followed by the factory name (number only for groups without
-// documented names, e.g. the EXP boards).
+// documented names, e.g. unknown EXP boards).
 func WaveOptions(group, groupID int) []string {
 	count := WaveCount(group, groupID)
 	opts := make([]string, count)

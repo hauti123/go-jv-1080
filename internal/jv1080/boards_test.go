@@ -38,6 +38,9 @@ func TestBoardRegistry(t *testing.T) {
 		if len(b.Patches) != 0 && len(b.Patches) != ExpansionPatchCount {
 			t.Errorf("board %q has %d patches, want 0 or %d", model, len(b.Patches), ExpansionPatchCount)
 		}
+		if len(b.Waves) != 0 && len(b.Waves) != 255 {
+			t.Errorf("board %q has %d waves, want 0 or 255", model, len(b.Waves))
+		}
 	}
 	if _, ok := Board("SR-JV80-42"); ok {
 		t.Error("Board(SR-JV80-42) ok = true, want false (unknown model)")
@@ -71,6 +74,43 @@ func TestBoardPatches(t *testing.T) {
 	}
 	if got := BoardPatches("SR-JV80-42"); got != nil {
 		t.Errorf("BoardPatches(unknown) = %v, want nil", got)
+	}
+}
+
+func TestBoardWaves(t *testing.T) {
+	b, ok := Board("SR-JV80-12")
+	if !ok {
+		t.Fatal("Board(SR-JV80-12) not found")
+	}
+	if len(b.Waves) != 255 {
+		t.Fatalf("SR-JV80-12 waves len = %d, want 255", len(b.Waves))
+	}
+	want := map[int]string{1: "Phrase MENU1", 46: "108:Gargle", 152: "Hip Kick", 255: "TR727Quijada"}
+	for n, w := range want {
+		if b.Waves[n-1] != w {
+			t.Errorf("SR-JV80-12 wave %03d = %q, want %q", n, b.Waves[n-1], w)
+		}
+	}
+	// boards without a transcribed wave listing have no wave names
+	for _, m := range []string{"SR-JV80-01", "SR-JV80-19", "SR-JV80-99"} {
+		if b, _ := Board(m); len(b.Waves) != 0 {
+			t.Errorf("board %s has %d waves, want 0", m, len(b.Waves))
+		}
+	}
+}
+
+func TestBoardNumber(t *testing.T) {
+	cases := map[string]int{"SR-JV80-01": 1, "SR-JV80-12": 12, "sr-jv80-16": 16, "SR-JV80-99": 99, "SR-JV80-42": 42, "": 0, "JV-80": 0}
+	for model, want := range cases {
+		if got := BoardNumber(model); got != want {
+			t.Errorf("BoardNumber(%q) = %d, want %d", model, got, want)
+		}
+	}
+	if got := BoardModelForNumber(12); got != "SR-JV80-12" {
+		t.Errorf("BoardModelForNumber(12) = %q, want SR-JV80-12", got)
+	}
+	if n := BoardNumber(BoardModelForNumber(97)); n != 97 {
+		t.Errorf("BoardNumber(BoardModelForNumber(97)) = %d, want 97", n)
 	}
 }
 
