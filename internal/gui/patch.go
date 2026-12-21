@@ -893,11 +893,11 @@ func (p *patchEditor) addWaveSel(t int) {
 	w := &waveSel{}
 	w.grp = widget.NewDropdown("WAVE GRP", base, labels)
 	w.grp.OnChange = func(pos int) {
-		src := jv1080.WaveSourceAt(pos)
-		w.group, w.groupID = src.Group, src.GroupID
-		p.send(keyGroup, src.Group)
-		p.send(keyGroupID, src.GroupID)
-		opts := jv1080.WaveOptions(p.expBoards, src.Group, src.GroupID)
+		group, groupID := jv1080.DeviceWaveSource(p.expBoards, pos)
+		w.group, w.groupID = group, groupID
+		p.send(keyGroup, group)
+		p.send(keyGroupID, groupID)
+		opts := jv1080.WaveOptions(group, groupID)
 		w.dd.SetOptions(opts)
 		// clamp the wave number into the new group's range
 		if n := w.dd.Value() + 1; n > len(opts) {
@@ -905,7 +905,7 @@ func (p *patchEditor) addWaveSel(t int) {
 			p.send(keyNumber, len(opts))
 		}
 	}
-	w.dd = widget.NewDropdown("WAVE", keyNumber, jv1080.WaveOptions(p.expBoards, 0, 1))
+	w.dd = widget.NewDropdown("WAVE", keyNumber, jv1080.WaveOptions(0, 1))
 	w.dd.OnChange = func(i int) { p.send(keyNumber, i+1) }
 	p.waves[t] = w
 }
@@ -2118,10 +2118,11 @@ func (p *patchEditor) applyParam(key string, value any) {
 			}
 		}
 		if key == base+"/group" || key == base+"/groupid" {
-			if idx := jv1080.WaveSourceIndex(w.group, w.groupID); idx >= 0 {
+			if idx := jv1080.WaveSourceIndex(p.expBoards, w.group, w.groupID); idx >= 0 {
 				w.grp.Set(idx)
-				w.dd.SetOptions(jv1080.WaveOptions(p.expBoards, w.group, w.groupID))
 			}
+			// wave names resolve by board number even without a config
+			w.dd.SetOptions(jv1080.WaveOptions(w.group, w.groupID))
 		}
 	}
 }

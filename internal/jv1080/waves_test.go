@@ -5,13 +5,16 @@ import (
 	"testing"
 )
 
+// testCfg is the expansion config used in tests: SR-JV80-12 in slot XP-C.
+var testCfg = ExpansionConfig{BankExpC: "SR-JV80-12"}
+
 func TestWaveSources(t *testing.T) {
 	want := []struct {
-		label   string
-		group   int
-		groupID int
+		label string
+		group int
+		slot  int
 	}{
-		{"INT-A", 0, 1}, {"INT-B", 0, 2},
+		{"INT-A", 0, -1}, {"INT-B", 0, -1},
 		{"EXP-A", 2, 0}, {"EXP-B", 2, 1}, {"EXP-C", 2, 2}, {"EXP-D", 2, 3},
 	}
 	if len(WaveSources) != 6 {
@@ -19,15 +22,47 @@ func TestWaveSources(t *testing.T) {
 	}
 	for i, w := range want {
 		s := WaveSources[i]
-		if s.Label != w.label || s.Group != w.group || s.GroupID != w.groupID {
-			t.Errorf("WaveSources[%d] = %+v, want %+v", i, s, w)
-		}
-		if idx := WaveSourceIndex(w.group, w.groupID); idx != i {
-			t.Errorf("WaveSourceIndex(%d,%d) = %d, want %d", w.group, w.groupID, idx, i)
+		if s.Label != w.label || s.Group != w.group || (w.group == 2 && s.Slot != w.slot) {
+			t.Errorf("WaveSources[%d] = %+v, want label %q group %d slot %d", i, s, w.label, w.group, w.slot)
 		}
 	}
-	if idx := WaveSourceIndex(1, 0); idx != -1 { // PCM card is not selectable
-		t.Errorf("WaveSourceIndex(1,0) = %d, want -1", idx)
+	// INT wave group IDs resolve without a config
+	if idx := WaveSourceIndex(nil, 0, 1); idx != 0 {
+		t.Errorf("WaveSourceIndex(nil,0,1) = %d, want 0 (INT-A)", idx)
+	}
+	if idx := WaveSourceIndex(nil, 0, 2); idx != 1 {
+		t.Errorf("WaveSourceIndex(nil,0,2) = %d, want 1 (INT-B)", idx)
+	}
+	// EXP wire group ID = board number; the slot comes from the config:
+	// SR-JV80-12 (=12) is configured in XP-C -> index 4 "EXP-C"
+	if idx := WaveSourceIndex(testCfg, 2, 12); idx != 4 {
+		t.Errorf("WaveSourceIndex(cfg,2,12) = %d, want 4 (EXP-C)", idx)
+	}
+	if idx := WaveSourceIndex(testCfg, 2, 5); idx != -1 { // SR-JV80-05 not configured
+		t.Errorf("WaveSourceIndex(cfg,2,5) = %d, want -1", idx)
+	}
+	if idx := WaveSourceIndex(nil, 2, 12); idx != -1 { // no config: no slot mapping
+		t.Errorf("WaveSourceIndex(nil,2,12) = %d, want -1", idx)
+	}
+	if idx := WaveSourceIndex(testCfg, 1, 0); idx != -1 { // PCM card is not selectable
+		t.Errorf("WaveSourceIndex(cfg,1,0) = %d, want -1", idx)
+	}
+}
+
+func TestDeviceWaveSource(t *testing.T) {
+	if g, id := DeviceWaveSource(testCfg, 0); g != 0 || id != 1 {
+		t.Errorf("DeviceWaveSource(cfg,0) = %d/%d, want 0/1 (INT-A)", g, id)
+	}
+	if g, id := DeviceWaveSource(testCfg, 1); g != 0 || id != 2 {
+		t.Errorf("DeviceWaveSource(cfg,1) = %d/%d, want 0/2 (INT-B)", g, id)
+	}
+	// EXP-C slot sends the configured board's number, not the slot index
+	if g, id := DeviceWaveSource(testCfg, 4); g != 2 || id != 12 {
+		t.Errorf("DeviceWaveSource(cfg,4) = %d/%d, want 2/12 (EXP-C = SR-JV80-12)", g, id)
+	}
+	// unconfigured slot falls back to the slot index
+	if g, id := DeviceWaveSource(testCfg, 2); g != 2 || id != 0 {
+		t.Errorf("DeviceWaveSource(cfg,2) = %d/%d, want 2/0 (EXP-A unconfigured)", g, id)
 	}
 }
 
@@ -38,67 +73,59 @@ func TestWaveCount(t *testing.T) {
 	if got := WaveCount(0, 2); got != 193 {
 		t.Errorf("WaveCount(INT-B) = %d, want 193", got)
 	}
-	if got := WaveCount(2, 0); got != 255 {
-		t.Errorf("WaveCount(EXP-A) = %d, want 255", got)
+	if got := WaveCount(2, 12); got != 255 {
+		t.Errorf("WaveCount(EXP, board 12) = %d, want 255", got)
 	}
 }
 
 func TestWaveName(t *testing.T) {
-	if name, ok := WaveName(nil, 0, 1, 1); !ok || name != "Ac Piano1 A" {
+	if name, ok := WaveName(0, 1, 1); !ok || name != "Ac Piano1 A" {
 		t.Errorf("WaveName(INT-A, 1) = %q, %v; want \"Ac Piano1 A\", true", name, ok)
 	}
-	if name, ok := WaveName(nil, 0, 1, 255); !ok || name != "Vox Noise" {
+	if name, ok := WaveName(0, 1, 255); !ok || name != "Vox Noise" {
 		t.Errorf("WaveName(INT-A, 255) = %q, %v; want \"Vox Noise\", true", name, ok)
 	}
-	if name, ok := WaveName(nil, 0, 2, 193); !ok || name != "DC" {
+	if name, ok := WaveName(0, 2, 193); !ok || name != "DC" {
 		t.Errorf("WaveName(INT-B, 193) = %q, %v; want \"DC\", true", name, ok)
 	}
-	if _, ok := WaveName(nil, 0, 1, 256); ok {
+	if _, ok := WaveName(0, 1, 256); ok {
 		t.Errorf("WaveName(INT-A, 256) ok = true, want false")
 	}
-	if _, ok := WaveName(nil, 2, 0, 5); ok { // unconfigured EXP slot has no names
-		t.Errorf("WaveName(EXP-A unconfigured, 5) ok = true, want false")
+	if _, ok := WaveName(2, 42, 5); ok { // unknown board has no names
+		t.Errorf("WaveName(EXP, board 42, 5) ok = true, want false")
 	}
 }
 
 func TestExpansionWaveNames(t *testing.T) {
-	cfg := ExpansionConfig{BankExpC: "SR-JV80-12"} // XP-C = group 2, groupID 2
-	if names := ExpansionWaveNames(cfg, 2); len(names) != 255 || names[0] != "Phrase MENU1" {
-		t.Errorf("ExpansionWaveNames(XP-C) = %d entries starting %q, want 255 starting \"Phrase MENU1\"", len(names), names[0])
+	// the wire group ID of an EXP tone is the board number: 12 = SR-JV80-12
+	names := ExpansionWaveNames(12)
+	if len(names) != 255 || names[0] != "Phrase MENU1" {
+		t.Errorf("ExpansionWaveNames(12) = %d entries starting %q, want 255 starting \"Phrase MENU1\"", len(names), names[0])
 	}
-	if names := ExpansionWaveNames(cfg, 0); names != nil { // XP-A not configured
-		t.Errorf("ExpansionWaveNames(XP-A unconfigured) = %v, want nil", names)
+	if names := ExpansionWaveNames(42); names != nil { // unknown model
+		t.Errorf("ExpansionWaveNames(42) = %v, want nil", names)
 	}
-	if names := ExpansionWaveNames(nil, 2); names != nil {
-		t.Errorf("ExpansionWaveNames(nil cfg) = %v, want nil", names)
+	if name, ok := WaveName(2, 12, 1); !ok || name != "Phrase MENU1" {
+		t.Errorf("WaveName(EXP, 12, 1) = %q, %v; want \"Phrase MENU1\", true", name, ok)
 	}
-	if names := ExpansionWaveNames(cfg, 4); names != nil { // out of range
-		t.Errorf("ExpansionWaveNames(groupID 4) = %v, want nil", names)
+	if name, ok := WaveName(2, 12, 152); !ok || name != "Hip Kick" {
+		t.Errorf("WaveName(EXP, 12, 152) = %q, %v; want \"Hip Kick\", true", name, ok)
 	}
-	cfgUnknown := ExpansionConfig{BankExpA: "SR-JV80-42"} // unknown model
-	if names := ExpansionWaveNames(cfgUnknown, 0); names != nil {
-		t.Errorf("ExpansionWaveNames(unknown model) = %v, want nil", names)
+	if name, ok := WaveName(2, 12, 255); !ok || name != "TR727Quijada" {
+		t.Errorf("WaveName(EXP, 12, 255) = %q, %v; want \"TR727Quijada\", true", name, ok)
 	}
-	if name, ok := WaveName(cfg, 2, 2, 1); !ok || name != "Phrase MENU1" {
-		t.Errorf("WaveName(EXP-C, 1) = %q, %v; want \"Phrase MENU1\", true", name, ok)
-	}
-	if name, ok := WaveName(cfg, 2, 2, 152); !ok || name != "Hip Kick" {
-		t.Errorf("WaveName(EXP-C, 152) = %q, %v; want \"Hip Kick\", true", name, ok)
-	}
-	if name, ok := WaveName(cfg, 2, 2, 255); !ok || name != "TR727Quijada" {
-		t.Errorf("WaveName(EXP-C, 255) = %q, %v; want \"TR727Quijada\", true", name, ok)
-	}
-	if _, ok := WaveName(cfg, 2, 0, 5); ok { // XP-A not configured
-		t.Errorf("WaveName(EXP-A unconfigured, 5) ok = true, want false")
-	}
-	opts := WaveOptions(cfg, 2, 2)
+	opts := WaveOptions(2, 12)
 	if len(opts) != 255 || opts[0] != "001 Phrase MENU1" || opts[254] != "255 TR727Quijada" {
-		t.Errorf("WaveOptions(EXP-C) = %d entries %q..%q, want 255 \"001 Phrase MENU1\"..\"255 TR727Quijada\"", len(opts), opts[0], opts[254])
+		t.Errorf("WaveOptions(EXP, 12) = %d entries %q..%q, want 255 \"001 Phrase MENU1\"..\"255 TR727Quijada\"", len(opts), opts[0], opts[254])
+	}
+	// unknown board: number-only options
+	if exp := WaveOptions(2, 42); len(exp) != 255 || exp[0] != "001" {
+		t.Errorf("WaveOptions(EXP, 42) = %d entries starting %q, want 255 starting \"001\"", len(exp), exp[0])
 	}
 }
 
 func TestWaveOptions(t *testing.T) {
-	opts := WaveOptions(nil, 0, 1)
+	opts := WaveOptions(0, 1)
 	if len(opts) != 255 {
 		t.Fatalf("WaveOptions(INT-A) has %d entries, want 255", len(opts))
 	}
@@ -107,10 +134,6 @@ func TestWaveOptions(t *testing.T) {
 	}
 	if opts[254] != "255 Vox Noise" {
 		t.Errorf("opts[254] = %q, want \"255 Vox Noise\"", opts[254])
-	}
-	exp := WaveOptions(nil, 2, 2)
-	if len(exp) != 255 || exp[0] != "001" {
-		t.Errorf("WaveOptions(EXP-C) = %d entries starting %q, want 255 entries starting \"001\"", len(exp), exp[0])
 	}
 	for _, o := range opts {
 		if !strings.HasPrefix(o, "0") && !strings.HasPrefix(o, "1") && !strings.HasPrefix(o, "2") {

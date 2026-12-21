@@ -150,9 +150,11 @@ func TestPatchEditorApplyParam(t *testing.T) {
 	if got := p.waves[1].dd.Value(); got != 41 {
 		t.Errorf("wave dropdown = %d, want 41 (number 42)", got)
 	}
-	// wave group + group id drive the 6-position switch: EXP-C = (2,2) = index 4
+	// wave group + group id drive the 6-position switch: EXP-C = (2,12) = index 4
+	// (wire group ID 12 = SR-JV80-12, configured in XP-C)
+	p.SetExpansionBoards(jv1080.ExpansionConfig{jv1080.BankExpC: "SR-JV80-12"})
 	p.applyParam("patch/temp/tone/3/group", 2)
-	p.applyParam("patch/temp/tone/3/groupid", 2)
+	p.applyParam("patch/temp/tone/3/groupid", 12)
 	if got := p.waves[3].grp.Value(); got != 4 {
 		t.Errorf("wave switch = %d, want 4 (EXP-C)", got)
 	}
@@ -162,11 +164,12 @@ func TestPatchEditorApplyParam(t *testing.T) {
 }
 
 func TestPatchEditorWaveNamesFromBoardConfig(t *testing.T) {
-	// with XP-C configured to the SR-JV80-12, an EXP-C tone shows its wave names
+	// with XP-C configured to the SR-JV80-12, an EXP tone with wire group ID
+	// 12 (the board number) shows EXP-C and the board's wave names
 	p, _ := newTestEditor()
 	p.SetExpansionBoards(jv1080.ExpansionConfig{jv1080.BankExpC: "SR-JV80-12"})
 	p.applyParam("patch/temp/tone/1/group", 2)
-	p.applyParam("patch/temp/tone/1/groupid", 2) // EXP-C = slot XP-C
+	p.applyParam("patch/temp/tone/1/groupid", 12) // board no. 12 = SR-JV80-12 in XP-C
 	if got := p.waves[1].grp.Value(); got != 4 {
 		t.Errorf("wave switch = %d, want 4 (EXP-C)", got)
 	}
@@ -174,21 +177,50 @@ func TestPatchEditorWaveNamesFromBoardConfig(t *testing.T) {
 	if len(opts) != 255 || opts[0] != "001 Phrase MENU1" || opts[254] != "255 TR727Quijada" {
 		t.Errorf("EXP-C options = %d entries %q..%q, want 255 \"001 Phrase MENU1\"..\"255 TR727Quijada\"", len(opts), opts[0], opts[254])
 	}
-	// without a board config the same group stays number-only
+	// without a board config the switch does not resolve the slot ...
 	p2, _ := newTestEditor()
 	p2.applyParam("patch/temp/tone/1/group", 2)
-	p2.applyParam("patch/temp/tone/1/groupid", 2)
-	if opts := p2.waves[1].dd.Options; len(opts) != 255 || opts[0] != "001" {
-		t.Errorf("unconfigured EXP-C options = %d entries starting %q, want 255 starting \"001\"", len(opts), opts[0])
+	p2.applyParam("patch/temp/tone/1/groupid", 12)
+	if got := p2.waves[1].grp.Value(); got != 0 {
+		t.Errorf("unconfigured: wave switch = %d, want 0 (untouched)", got)
+	}
+	// ... but the wave names still resolve by board number
+	if opts := p2.waves[1].dd.Options; len(opts) != 255 || opts[0] != "001 Phrase MENU1" {
+		t.Errorf("unconfigured EXP options = %d entries starting %q, want 255 starting \"001 Phrase MENU1\"", len(opts), opts[0])
+	}
+}
+
+// A patch whose four tones are all (group=2, groupid=12) — as the device
+// sends them for an XP-C patch with an SR-JV80-12 — must show EXP-C on
+// every tone tab.
+func TestPatchEditorAllTonesExpC(t *testing.T) {
+	patch := jv1080.NewPatch([4]byte{0x03, 0, 0, 0})
+	for i := range patch.Tones {
+		patch.Tones[i][0x00] = 1
+		patch.Tones[i][0x01] = 2  // wave group EXP
+		patch.Tones[i][0x02] = 12 // wave group ID 12 = SR-JV80-12 board no.
+	}
+	p, _ := newTestEditor()
+	p.SetExpansionBoards(jv1080.ExpansionConfig{jv1080.BankExpC: "SR-JV80-12"})
+	p.loadPatch(patch)
+	for tone := 1; tone <= 4; tone++ {
+		w := p.waves[tone]
+		if got := w.grp.Value(); got != 4 {
+			t.Errorf("tone %d: wave switch = %d, want 4 (EXP-C); group/groupID = %d/%d", tone, got, w.group, w.groupID)
+		}
+		if w.dd.Options[0] != "001 Phrase MENU1" {
+			t.Errorf("tone %d: wave options start %q, want SR-JV80-12 names", tone, w.dd.Options[0])
+		}
 	}
 }
 
 func TestPatchEditorWaveSwitchSends(t *testing.T) {
 	p, out := newTestEditor()
-	p.waves[1].grp.OnChange(3) // EXP-B = group 2, id 1
+	p.SetExpansionBoards(jv1080.ExpansionConfig{jv1080.BankExpB: "SR-JV80-04"})
+	p.waves[1].grp.OnChange(3) // EXP-B slot -> board no. 4 of SR-JV80-04
 	want := []sent{
 		{"patch/temp/tone/1/group", 2},
-		{"patch/temp/tone/1/groupid", 1},
+		{"patch/temp/tone/1/groupid", 4},
 	}
 	if len(*out) != len(want) {
 		t.Fatalf("send = %v, want %v", *out, want)
@@ -198,8 +230,8 @@ func TestPatchEditorWaveSwitchSends(t *testing.T) {
 			t.Errorf("send[%d] = %v, want %v", i, (*out)[i], w)
 		}
 	}
-	if p.waves[1].group != 2 || p.waves[1].groupID != 1 {
-		t.Errorf("cached group/id = %d/%d, want 2/1", p.waves[1].group, p.waves[1].groupID)
+	if p.waves[1].group != 2 || p.waves[1].groupID != 4 {
+		t.Errorf("cached group/id = %d/%d, want 2/4", p.waves[1].group, p.waves[1].groupID)
 	}
 	// INT-B options after switching to index 1
 	p.waves[2].grp.OnChange(1)

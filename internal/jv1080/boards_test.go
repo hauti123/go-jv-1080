@@ -99,6 +99,21 @@ func TestBoardWaves(t *testing.T) {
 	}
 }
 
+func TestBoardNumber(t *testing.T) {
+	cases := map[string]int{"SR-JV80-01": 1, "SR-JV80-12": 12, "sr-jv80-16": 16, "SR-JV80-99": 99, "SR-JV80-42": 42, "": 0, "JV-80": 0}
+	for model, want := range cases {
+		if got := BoardNumber(model); got != want {
+			t.Errorf("BoardNumber(%q) = %d, want %d", model, got, want)
+		}
+	}
+	if got := BoardModelForNumber(12); got != "SR-JV80-12" {
+		t.Errorf("BoardModelForNumber(12) = %q, want SR-JV80-12", got)
+	}
+	if n := BoardNumber(BoardModelForNumber(97)); n != 97 {
+		t.Errorf("BoardNumber(BoardModelForNumber(97)) = %d, want 97", n)
+	}
+}
+
 func TestIsBoardModel(t *testing.T) {
 	for _, s := range []string{"SR-JV80-01", "sr-jv80-12", " SR-JV80-16 "} {
 		if !IsBoardModel(s) {

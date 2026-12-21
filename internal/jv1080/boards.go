@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -91,6 +92,25 @@ var boardModelRe = regexp.MustCompile(`^SR-JV80-[0-9]{2}$`)
 // IsBoardModel reports whether s has the board model format "SR-JV80-xx".
 func IsBoardModel(s string) bool {
 	return boardModelRe.MatchString(strings.ToUpper(strings.TrimSpace(s)))
+}
+
+// BoardNumber returns the trailing number of a board model string
+// ("SR-JV80-12" -> 12), or 0 if s is not a board model. This number is
+// the wave group ID the device sends for waves of that board (wave
+// group 2 = EXP, wave group ID = board no., see
+// doc/patch-edit-mode-structure.md).
+func BoardNumber(model string) int {
+	n, err := strconv.Atoi(strings.ToUpper(strings.TrimSpace(strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(model)), "SR-JV80-"))))
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// BoardModelForNumber returns the board model string for a board number
+// (12 -> "SR-JV80-12"); the wave group ID of an EXP wave on the wire.
+func BoardModelForNumber(n int) string {
+	return fmt.Sprintf("SR-JV80-%02d", n)
 }
 
 // ExpansionSlots lists the expansion slot banks (XP-A..XP-D) in order.
