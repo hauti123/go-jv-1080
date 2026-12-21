@@ -525,6 +525,32 @@ func namesUseDropdown(names []string) bool {
 	return len(names) > 6 || !namesFitKnob(names)
 }
 
+// knobWithNames are parameter keys whose value names would normally force a
+// dropdown (see namesUseDropdown), but which are rendered as a knob
+// instead — e.g. the reverb HF damp (unit Hz below the knob), the key range
+// note selectors, FXM depth and the controller destinations. Per-tone
+// keys use the tone/1 template.
+var knobWithNames = func() map[string]bool {
+	m := map[string]bool{
+		"patch/temp/common/hfdamp":   true,
+		"patch/temp/tone/1/keylower": true,
+		"patch/temp/tone/1/keyupper": true,
+		"patch/temp/tone/1/fxmdepth":  true,
+	}
+	for c := 1; c <= 3; c++ {
+		for d := 1; d <= 4; d++ {
+			m[fmt.Sprintf("patch/temp/tone/1/ctrl%d/dst%d", c, d)] = true
+		}
+	}
+	return m
+}()
+
+// isKnobWithNames reports whether key renders as a knob despite its value
+// names (tone number normalized to the tone/1 template).
+func isKnobWithNames(key string) bool {
+	return knobWithNames[toneKeyRe.ReplaceAllString(key, "${1}1${2}")]
+}
+
 // itemKindFor returns the widget kind for a parameter key: parameters with a
 // special widget (see controlWidgets, structWidgets) become dropdowns or
 // switch knobs, the EFX Control Source parameters become dropdowns, two-valued
@@ -542,7 +568,7 @@ func itemKindFor(key string) itemKind {
 		if isSwitchParam(param) || len(param.Names) == 2 {
 			return itemToggle
 		}
-		if len(param.Names) > 0 && namesUseDropdown(param.Names) {
+		if len(param.Names) > 0 && !isKnobWithNames(key) && namesUseDropdown(param.Names) {
 			return itemDD
 		}
 	}
@@ -584,7 +610,7 @@ func (p *patchEditor) addParam(param jv1080.Param) {
 		}
 		return
 	}
-	if len(param.Names) > 0 && namesUseDropdown(param.Names) {
+	if len(param.Names) > 0 && !isKnobWithNames(param.Key) && namesUseDropdown(param.Names) {
 		// known value names that do not fit a knob readout (or more
 		// than 6 entries): dropdown (wire value = option index)
 		name := param.Key[strings.LastIndex(param.Key, "/")+1:]
@@ -689,6 +715,7 @@ func (p *patchEditor) addKnob(param jv1080.Param) {
 	default:
 		k = widget.NewKnob(widget.KnobMinMax, title, key, param.Min, param.Max)
 	}
+	k.Unit = param.Unit // unit below the knob, if known (doc/param-units.md)
 	if len(param.Names) > 0 {
 		// known value names that fit the knob readout: show the name
 		// instead of the number; the knob value stays the wire index
@@ -822,6 +849,7 @@ func (p *patchEditor) addEnvPointKnob(key, title string) {
 	} else {
 		k = widget.NewKnob(widget.KnobMinMax, title, key, param.Min, param.Max)
 	}
+	k.Unit = param.Unit
 	k.OnChange = func(v int) {
 		p.resetDocHover(key) // a value change resets the doc-overlay hover timer
 		p.send(key, v)
@@ -925,6 +953,7 @@ func (p *patchEditor) applyEFXType(t int) {
 			k.Title = fmt.Sprintf("PRM%d", i)
 			k.Style = widget.KnobMinMax
 			k.Format = nil
+			k.Unit = ""
 			k.SetRange(0, 127)
 			continue
 		}
@@ -956,6 +985,7 @@ func (p *patchEditor) applyEFXType(t int) {
 		}
 		k.Title = title
 		k.Format = spec.Format
+		k.Unit = spec.Unit() // per-EFX-type unit (EFXParamKind.Unit)
 		switch spec.Kind {
 		case jv1080.EFXPan:
 			k.Style = widget.KnobPan
