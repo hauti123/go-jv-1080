@@ -44,6 +44,33 @@ func TestBankSelect(t *testing.T) {
 	}
 }
 
+func TestPatchSelect(t *testing.T) {
+	cases := []struct {
+		bank          Bank
+		number        int
+		msb, lsb, pc  uint8
+	}{
+		{BankUser, 1, 0x50, 0x00, 0},
+		{BankUser, 128, 0x50, 0x00, 127},
+		{BankCardA, 5, 0x52, 0x00, 4},
+		{BankGM, 128, 0x51, 0x03, 127},
+		// expansion boards hold 256 patches: 129-256 = second half (LSB+1)
+		{BankExpA, 1, 0x54, 0x00, 0},
+		{BankExpA, 128, 0x54, 0x00, 127},
+		{BankExpA, 129, 0x54, 0x01, 0},
+		{BankExpA, 256, 0x54, 0x01, 127},
+		{BankExpB, 200, 0x54, 0x03, 71},
+		{BankExpD, 256, 0x54, 0x07, 127},
+	}
+	for _, c := range cases {
+		msb, lsb, pc := patchSelect(c.bank, c.number)
+		if msb != c.msb || lsb != c.lsb || pc != c.pc {
+			t.Errorf("patchSelect(%s, %d) = %02X %02X pc=%d, want %02X %02X pc=%d",
+				c.bank, c.number, msb, lsb, pc, c.msb, c.lsb, c.pc)
+		}
+	}
+}
+
 func TestPatchAreas(t *testing.T) {
 	if got := TemporaryPatchArea(); got != [4]byte{0x03, 0x00, 0x00, 0x00} {
 		t.Errorf("TemporaryPatchArea = %s", got)

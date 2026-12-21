@@ -51,14 +51,15 @@ type App struct {
 	// the current patch has unsaved changes (see the warning dialog).
 	pending *pendingSelection
 
-	mu      sync.Mutex
-	client  *jv1080.Client
-	status  string
-	updates chan paramUpdate
-	loads   chan loadResult
-	nameUps chan nameUpdate
-	nameGen int // generation counter to abort stale name loads
-	w       *app.Window // set once the window exists, for Invalidate
+	mu       sync.Mutex
+	client   *jv1080.Client
+	status   string
+	updates  chan paramUpdate
+	loads    chan loadResult
+	nameUps  chan nameUpdate
+	groupUps chan groupUpdate
+	nameGen  int // generation counter to abort stale name loads
+	w        *app.Window // set once the window exists, for Invalidate
 
 	// event tags of the warning dialog
 	dlgScrim   dialogTag
@@ -108,17 +109,27 @@ type nameUpdate struct {
 	name   string
 }
 
+// groupUpdate reports whether the reads of a sidebar group's entries
+// succeeded (available = true, e.g. data card inserted) or failed
+// (available = false, e.g. no card inserted), so the sidebar can show or
+// hide the group's subtab.
+type groupUpdate struct {
+	group     int
+	available bool
+}
+
 // NewApp returns the app with the patch edit screen and the sidebar
 // installed. docs maps parameter keys to their manual description
 // (doc/param-docs.md) and may be nil; it is shown in the GUI as a doc
 // overlay on hover / right-click.
 func NewApp(docs map[string]string) *App {
 	a := &App{
-		th:      widget.DefaultTheme(),
-		updates: make(chan paramUpdate, 16),
-		loads:   make(chan loadResult, 4),
-		nameUps: make(chan nameUpdate, 256),
-		status:  "patch/temp",
+		th:       widget.DefaultTheme(),
+		updates:  make(chan paramUpdate, 16),
+		loads:    make(chan loadResult, 4),
+		nameUps:  make(chan nameUpdate, 256),
+		groupUps: make(chan groupUpdate, 16),
+		status:   "patch/temp",
 	}
 	a.screen = newPatchEditor(a.send, docs)
 	a.sidebar = newSidebar(a.requestSelect)
@@ -174,6 +185,31 @@ func (a *App) SetDevice(c *jv1080.Client) {
 	a.loadNames(a.sidebar.kind, a.sidebar.group)
 }
 
+// SetExpansionBoards installs the expansion board configuration (slot ->
+// board model, e.g. "SR-JV80-12") read from the YAML config file. The
+// sidebar shows a subtab for every configured expansion slot and hides
+// the others; expansion patches are not read from the device (their lists
+// are static per board).
+func (a *App) SetExpansionBoards(boards jv1080.ExpansionConfig) {
+	a.sidebar.SetExpansionBoards(boards)
+	if a.w != nil {
+		a.w.Invalidate()
+	}
+}
+
+// sendGroupAvailable reports to the GUI goroutine whether the reads of a
+// group's entries succeeded or failed, so the sidebar can show or hide the
+// group's subtab.
+func (a *App) sendGroupAvailable(group int, available bool) {
+	select {
+	case a.groupUps <- groupUpdate{group: group, available: available}:
+	default:
+	}
+	if a.w != nil {
+		a.w.Invalidate()
+	}
+}
+
 // send writes a changed parameter to the device immediately, addressed by
 // its path-like key with the UI value.
 func (a *App) send(key string, value any) {
@@ -214,6 +250,10 @@ func (a *App) requestSelect(kind sidebarKind, group, number int) {
 func (a *App) doSelect(kind sidebarKind, group, number int) {
 	a.mu.Lock()
 	c := a.client
+	// abort any in-flight sidebar name load: its stream of RQ1s would
+	// otherwise queue up on the device ahead of the selection's requests
+	// and make the selection stall until timeouts
+	a.nameGen++
 	a.mu.Unlock()
 	if c == nil {
 		a.setStatus("no device connected")
@@ -263,6 +303,9 @@ func (a *App) applyLoad(lr loadResult) {
 		a.screen.loadPatch(lr.patch)
 		a.sidebar.setSelected(lr.kind, lr.group, lr.number)
 		a.setStatus(fmt.Sprintf("%s %03d loaded", sidebarGroups[lr.group].label, lr.number))
+		// resume filling the visible list's entry names (aborted by the
+		// selection above)
+		a.loadNames(lr.kind, lr.group)
 		return
 	}
 	a.sidebar.setSelected(lr.kind, lr.group, lr.number)
@@ -271,9 +314,11 @@ func (a *App) applyLoad(lr loadResult) {
 
 // loadNames asynchronously reads the entry names of the visible sidebar
 // list from the device (user and card banks only; preset/GM names come
-// from the factory table) and delivers them one by one to the GUI
-// goroutine. A new call aborts the previous load via the generation
-// counter.
+// from the factory table, expansion slots are static via the board config)
+// and delivers them one by one to the GUI goroutine. A new call aborts the
+// previous load via the generation counter. When a card group's reads
+// fail (no card inserted), the group is reported unavailable so its subtab
+// is hidden.
 func (a *App) loadNames(kind sidebarKind, group int) {
 	a.mu.Lock()
 	c := a.client
@@ -292,6 +337,7 @@ func (a *App) loadNames(kind sidebarKind, group int) {
 		count = jv1080.PerformanceCount
 	}
 	go func() {
+		anyOK := false
 		for n := 1; n <= count; n++ {
 			a.mu.Lock()
 			stop := a.nameGen != gen
@@ -308,9 +354,16 @@ func (a *App) loadNames(kind sidebarKind, group int) {
 			}
 			if err != nil {
 				if bank != jv1080.BankUser {
-					return // card probably not inserted: stop the load
+					// card probably not inserted: stop the load and
+					// hide the group's subtab
+					a.sendGroupAvailable(group, false)
+					return
 				}
 				continue
+			}
+			if bank != jv1080.BankUser && !anyOK {
+				anyOK = true
+				a.sendGroupAvailable(group, true)
 			}
 			select {
 			case a.nameUps <- nameUpdate{kind: kind, group: group, number: n, name: name}:
@@ -365,6 +418,16 @@ drained:
 		}
 	}
 drained2:
+	for {
+		select {
+		case gu := <-a.groupUps:
+			a.sidebar.SetGroupAvailable(gu.group, gu.available)
+			dirty = true
+		default:
+			goto drained3
+		}
+	}
+drained3:
 	if dirty || a.screen.needsFrame() {
 		// keep producing frames while there is new data or something
 		// time-based to update (e.g. a pending doc-overlay hover timer)

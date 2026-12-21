@@ -3,8 +3,8 @@ package gui
 import (
 	"fmt"
 	"image"
+	"time"
 
-	"gioui.org/gesture"
 	"gioui.org/io/event"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
@@ -33,7 +33,10 @@ func (k sidebarKind) String() string {
 }
 
 // sidebarGroup is one group subtab of the sidebar: a device bank with a
-// short display label (USER, PR-A, ..., XP-D).
+// short display label (USER, PR-A, ..., XP-D). A group's subtab is shown
+// when the group is "available": USER/preset/GM are always available,
+// card groups until their reads fail (no card inserted), expansion slots
+// only when a board is configured for them (SetExpansionBoards).
 type sidebarGroup struct {
 	bank  jv1080.Bank
 	label string
@@ -74,11 +77,22 @@ type sidebarKey struct {
 // sidebarTag is the event tag of the sidebar hide/show strip.
 type sidebarTag struct{}
 
+// rowTag is the event tag of one list row (the entry number is implicit in
+// the slice index).
+type rowTag struct{}
+
+// doubleClickWindow is the maximum time between two presses on the same row
+// that still counts as a double click. It matches the usual OS double-click
+// rate (~500 ms); Gio's gesture.Click uses a hardcoded 200 ms, which is too
+// tight for many users.
+const doubleClickWindow = 500 * time.Millisecond
+
 // sidebar is the hidable patch/performance browser at the left of the
 // window: a PATCH/PERFORMANCE tab bar, two subtab rows with one subtab per
-// patch group (USER, PR-A, ... XP-D) and a scrollable list of all patches
-// (128) or performances (32) of the selected group. Double-clicking an
-// entry reports it through OnSelect.
+// available patch group (USER, PR-A, ... XP-D) and a scrollable list of
+// all patches (128, or 256 on expansion boards) or performances (32) of
+// the selected group.
+// Double-clicking an entry reports it through OnSelect.
 type sidebar struct {
 	visible bool
 
@@ -86,13 +100,22 @@ type sidebar struct {
 	groups [2]*widget.Tabs // group subtabs, two rows of groupsPerRow
 
 	list layout.List
-	rows []gesture.Click // one click gesture per row of the largest list
+	listTag rowTag // event tag of the whole entry list (pass-through)
+
+	// double-click detection: gesture.Click only counts presses within a
+	// hardcoded 200 ms, which is tighter than the OS double-click rate, so
+	// a normal double click often did not register. We track presses
+	// ourselves with a wider window instead.
+	lastClickRow  int
+	lastClickTime time.Duration
 
 	kind     sidebarKind
 	group    int // index into sidebarGroups
 	selected int // number of the selected entry of the current list, 0 = none
 
-	names map[sidebarKey]string // device-read entry names
+	names  map[sidebarKey]string  // device-read entry names
+	hidden map[int]bool          // groups whose subtab is hidden (reads failed)
+	boards map[jv1080.Bank]string // expansion slot -> installed board model
 
 	toggle sidebarTag // event tag of the hide/show strip
 
@@ -105,14 +128,17 @@ type sidebar struct {
 }
 
 // newSidebar returns a visible sidebar in the patch tab, group USER, with
-// no entry selected.
+// no entry selected. Without a board configuration (SetExpansionBoards)
+// the expansion subtabs (XP-A..XP-D) are hidden.
 func newSidebar(onSelect func(kind sidebarKind, group, number int)) *sidebar {
 	s := &sidebar{
 		visible: true,
 		kind:    sidebarPatch,
 		group:   0,
 		names:   make(map[sidebarKey]string),
-		rows:    make([]gesture.Click, jv1080.PatchCount),
+		hidden:  make(map[int]bool),
+		boards:  make(map[jv1080.Bank]string),
+
 		list:    layout.List{Axis: layout.Vertical},
 		OnSelect: onSelect,
 	}
@@ -120,34 +146,135 @@ func newSidebar(onSelect func(kind sidebarKind, group, number int)) *sidebar {
 	s.tabs.OnSelect = func(i int) {
 		s.setKind(sidebarKind(i))
 	}
-	s.groups[0] = widget.NewTabs(groupLabels(0, groupsPerRow))
-	s.groups[1] = widget.NewTabs(groupLabels(groupsPerRow, len(sidebarGroups)))
-	for r := range s.groups {
-		r := r
-		s.groups[r].OnSelect = func(i int) {
-			s.setGroup(r*groupsPerRow + i)
-		}
-	}
+	s.rebuildGroupTabs()
 	return s
 }
 
-// groupLabels returns the subtab labels of the groups from..to (clamped).
-func groupLabels(from, to int) []string {
-	if to > len(sidebarGroups) {
-		to = len(sidebarGroups)
-	}
-	out := make([]string, 0, to-from)
-	for i := from; i < to; i++ {
-		out = append(out, sidebarGroups[i].label)
+// visibleGroups returns the indices into sidebarGroups of the groups whose
+// subtab is currently shown: all groups except those hidden because their
+// reads failed (e.g. no data card inserted) and expansion slots without a
+// configured board.
+func (s *sidebar) visibleGroups() []int {
+	out := make([]int, 0, len(sidebarGroups))
+	for i, g := range sidebarGroups {
+		if s.hidden[i] {
+			continue
+		}
+		if jv1080.IsExpansionBank(g.bank) {
+			if _, ok := s.boards[g.bank]; !ok {
+				continue
+			}
+		}
+		out = append(out, i)
 	}
 	return out
 }
 
+// rebuildGroupTabs recreates the two group subtab rows from the visible
+// groups. If the current group is no longer visible, it switches to the
+// first visible group and reports the change through OnShow.
+func (s *sidebar) rebuildGroupTabs() {
+	vis := s.visibleGroups()
+	for r := range s.groups {
+		from := r * groupsPerRow
+		if from >= len(vis) {
+			s.groups[r] = widget.NewTabs(nil)
+			continue
+		}
+		to := from + groupsPerRow
+		if to > len(vis) {
+			to = len(vis)
+		}
+		rowVis := vis[from:to]
+		labels := make([]string, 0, len(rowVis))
+		for _, g := range rowVis {
+			labels = append(labels, sidebarGroups[g].label)
+		}
+		tabs := widget.NewTabs(labels)
+		tabs.OnSelect = func(i int) {
+			s.setGroup(rowVis[i])
+		}
+		s.groups[r] = tabs
+	}
+	// if the current group is hidden now, switch to the first visible one
+	current := false
+	for _, g := range vis {
+		if g == s.group {
+			current = true
+			break
+		}
+	}
+	if !current && len(vis) > 0 {
+		s.group = vis[0]
+		s.selected = 0
+		s.list = layout.List{Axis: layout.Vertical}
+		if s.OnShow != nil {
+			s.OnShow(s.kind, s.group)
+		}
+	}
+	s.syncGroupTabs()
+}
+
+// SetExpansionBoards sets the installed expansion boards (slot bank ->
+// board model, e.g. BankExpA -> "SR-JV80-12") from the YAML config and
+// shows the subtab of every configured slot, hiding unconfigured ones.
+func (s *sidebar) SetExpansionBoards(boards map[jv1080.Bank]string) {
+	s.boards = make(map[jv1080.Bank]string, len(boards))
+	for bank, model := range boards {
+		s.boards[bank] = model
+	}
+	s.rebuildGroupTabs()
+}
+
+// SetGroupAvailable hides or shows the subtab of a card group whose reads
+// failed or succeeded (e.g. a data card slot without an inserted card).
+// Only card groups are affected: USER/preset/GM are always visible and
+// expansion slots are controlled by SetExpansionBoards.
+func (s *sidebar) SetGroupAvailable(group int, available bool) {
+	if group < 0 || group >= len(sidebarGroups) {
+		return
+	}
+	b := sidebarGroups[group].bank
+	if b != jv1080.BankCardA && b != jv1080.BankCardB {
+		return
+	}
+	if s.hidden[group] == !available {
+		return // no change
+	}
+	s.hidden[group] = !available
+	s.rebuildGroupTabs()
+}
+
+// groupHeader returns the header line shown above the entry list of an
+// expansion slot: the configured board model and its collection name
+// (e.g. "SR-JV80-12 · Hip Hop Collection"). Empty for all other groups.
+func (s *sidebar) groupHeader() string {
+	if s.kind != sidebarPatch || s.group < 0 || s.group >= len(sidebarGroups) {
+		return ""
+	}
+	b := sidebarGroups[s.group].bank
+	if !jv1080.IsExpansionBank(b) {
+		return ""
+	}
+	model, ok := s.boards[b]
+	if !ok {
+		return ""
+	}
+	if name, ok := jv1080.BoardName(model); ok {
+		return model + " · " + name
+	}
+	return model
+}
+
 // entryCount returns the number of entries of the current list: 128
-// patches or 32 performances.
+// patches (256 on expansion boards, which hold two halves of 128) or 32
+// performances.
 func (s *sidebar) entryCount() int {
 	if s.kind == sidebarPerformance {
 		return jv1080.PerformanceCount
+	}
+	if jv1080.IsExpansionBank(sidebarGroups[s.group].bank) {
+		return jv1080.ExpansionPatchCount
 	}
 	return jv1080.PatchCount
 }
@@ -166,9 +293,20 @@ func (s *sidebar) setKind(k sidebarKind) {
 	}
 }
 
-// setGroup switches the group subtab.
+// setGroup switches the group subtab. Hidden groups (failed reads or no
+// configured board) cannot be selected.
 func (s *sidebar) setGroup(g int) {
 	if g < 0 || g >= len(sidebarGroups) || g == s.group {
+		return
+	}
+	visible := false
+	for _, v := range s.visibleGroups() {
+		if v == g {
+			visible = true
+			break
+		}
+	}
+	if !visible {
 		return
 	}
 	s.group = g
@@ -181,13 +319,18 @@ func (s *sidebar) setGroup(g int) {
 }
 
 // syncGroupTabs highlights the subtab of the current group in its row and
-// clears the selection of the other row.
+// clears the selection of the other row. The position is looked up among
+// the visible groups, which may be fewer than all sidebarGroups.
 func (s *sidebar) syncGroupTabs() {
 	for r := range s.groups {
 		s.groups[r].Selected = -1
 	}
-	r, i := s.group/groupsPerRow, s.group%groupsPerRow
-	s.groups[r].Select(i)
+	for pos, g := range s.visibleGroups() {
+		if g == s.group {
+			s.groups[pos/groupsPerRow].Select(pos % groupsPerRow)
+			return
+		}
+	}
 }
 
 // setSelected marks an entry as selected (after it was loaded) and switches
@@ -215,12 +358,22 @@ func (s *sidebar) activate(kind sidebarKind, group, number int) {
 	}
 }
 
-// nameFor returns the display name of an entry: the factory name for
-// preset patch banks, the cached device-read name otherwise (empty when
-// unknown).
+// nameFor returns the display name of an entry: the static patch name of
+// the configured expansion board for expansion patch banks, the factory
+// name for preset patch banks, the cached device-read name otherwise (empty
+// when unknown).
 func (s *sidebar) nameFor(kind sidebarKind, group, number int) string {
 	if kind == sidebarPatch {
-		if name, ok := jv1080.PresetPatchName(sidebarGroups[group].bank, number); ok {
+		bank := sidebarGroups[group].bank
+		if jv1080.IsExpansionBank(bank) {
+			if model, ok := s.boards[bank]; ok {
+				if patches := jv1080.BoardPatches(model); number >= 1 && number <= len(patches) {
+					return patches[number-1]
+				}
+			}
+			return ""
+		}
+		if name, ok := jv1080.PresetPatchName(bank, number); ok {
 			return name
 		}
 	}
@@ -259,6 +412,9 @@ func (s *sidebar) Layout(gtx layout.Context, th *widget.Theme) layout.Dimensions
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return s.groups[1].Layout(gtx, th)
 		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return s.layoutGroupHeader(gtx, th, w)
+		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return s.layoutList(gtx, th, w)
@@ -267,31 +423,73 @@ func (s *sidebar) Layout(gtx layout.Context, th *widget.Theme) layout.Dimensions
 	)
 }
 
-// layoutList lays out the entries of the current group in a scrollable
-// list.
-func (s *sidebar) layoutList(gtx layout.Context, th *widget.Theme, w int) layout.Dimensions {
-	n := s.entryCount()
-	return s.list.Layout(gtx, n, func(gtx layout.Context, i int) layout.Dimensions {
-		return s.layoutRow(gtx, th, w, i+1)
-	})
+// layoutGroupHeader draws the header line above the entry list: for an
+// expansion slot with a configured board it shows the board model and its
+// collection name (see groupHeader); for all other groups it is empty.
+func (s *sidebar) layoutGroupHeader(gtx layout.Context, th *widget.Theme, w int) layout.Dimensions {
+	text := s.groupHeader()
+	if text == "" {
+		return layout.Dimensions{}
+	}
+	h := gtx.Dp(unit.Dp(18))
+	widget.FillRect(gtx, 0, 0, float32(w), float32(h), th.PanelTop)
+	widget.FillRect(gtx, 0, float32(h)-1, float32(w), 1, th.PanelEdge)
+	cell := widget.FitCell(gtx, text, w-12)
+	sz := widget.PixelTextSize(text, cell)
+	widget.Offset(gtx, 6, (h-sz.Y)/2, func() { widget.DrawPixelText(gtx, text, cell) })
+	return layout.Dimensions{Size: image.Pt(w, h)}
 }
 
-// layoutRow lays out one entry row and handles its double-click: a click
-// with NumClicks >= 2 selects the entry and reports it through OnSelect.
-func (s *sidebar) layoutRow(gtx layout.Context, th *widget.Theme, w, number int) layout.Dimensions {
+// layoutList lays out the entries of the current group in a scrollable
+// list.
+// layoutList lays out the entries of the current group in a scrollable list
+// and handles double-clicks on rows. The whole list has one pass-through
+// event tag (per-row tags inside a layout.List do not get distinct hit
+// areas in Gio, so every press would land on the first row); the clicked
+// row is computed from the press position and the list's scroll offset.
+// Two primary presses on the same row within doubleClickWindow select the
+// entry and report it through OnSelect.
+func (s *sidebar) layoutList(gtx layout.Context, th *widget.Theme, w int) layout.Dimensions {
+	n := s.entryCount()
+	dims := s.list.Layout(gtx, n, func(gtx layout.Context, i int) layout.Dimensions {
+		return s.layoutRow(gtx, th, w, i+1)
+	})
 	rh := gtx.Dp(sidebarRowDp)
-	cs := clip.Rect{Max: image.Pt(w, rh)}.Push(gtx.Ops)
-	s.rows[number-1].Add(gtx.Ops)
+	// pass-through tag over the whole list area, added after the list so it
+	// is on top but does not block the list's scroll gesture
+	cs := clip.Rect{Max: dims.Size}.Push(gtx.Ops)
+	pass := pointer.PassOp{}.Push(gtx.Ops)
+	event.Op(gtx.Ops, &s.listTag)
+	pass.Pop()
 	cs.Pop()
 	for {
-		ev, ok := s.rows[number-1].Update(gtx.Source)
+		ev, ok := gtx.Event(pointer.Filter{Target: &s.listTag, Kinds: pointer.Press})
 		if !ok {
 			break
 		}
-		if ev.Kind == gesture.KindClick && ev.NumClicks >= 2 {
+		e, ok := ev.(pointer.Event)
+		if !ok || e.Kind != pointer.Press || e.Buttons != pointer.ButtonPrimary {
+			continue
+		}
+		number := s.list.Position.First + (int(e.Position.Y)+s.list.Position.Offset)/rh + 1
+		if number < 1 || number > n {
+			continue
+		}
+		if s.lastClickRow == number && e.Time-s.lastClickTime < doubleClickWindow {
+			s.lastClickRow = 0 // consumed: a third press starts a new pair
 			s.activate(s.kind, s.group, number)
+		} else {
+			s.lastClickRow = number
+			s.lastClickTime = e.Time
 		}
 	}
+	return dims
+}
+
+// layoutRow lays out one entry row: number, name and the selection
+// highlight.
+func (s *sidebar) layoutRow(gtx layout.Context, th *widget.Theme, w, number int) layout.Dimensions {
+	rh := gtx.Dp(sidebarRowDp)
 	// row background: the selected entry is highlighted
 	if number == s.selected {
 		sel := th.Lit
