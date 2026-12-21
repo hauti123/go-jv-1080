@@ -3,8 +3,8 @@ package gui
 import (
 	"fmt"
 	"image"
+	"time"
 
-	"gioui.org/gesture"
 	"gioui.org/io/event"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
@@ -77,6 +77,16 @@ type sidebarKey struct {
 // sidebarTag is the event tag of the sidebar hide/show strip.
 type sidebarTag struct{}
 
+// rowTag is the event tag of one list row (the entry number is implicit in
+// the slice index).
+type rowTag struct{}
+
+// doubleClickWindow is the maximum time between two presses on the same row
+// that still counts as a double click. It matches the usual OS double-click
+// rate (~500 ms); Gio's gesture.Click uses a hardcoded 200 ms, which is too
+// tight for many users.
+const doubleClickWindow = 500 * time.Millisecond
+
 // sidebar is the hidable patch/performance browser at the left of the
 // window: a PATCH/PERFORMANCE tab bar, two subtab rows with one subtab per
 // available patch group (USER, PR-A, ... XP-D) and a scrollable list of
@@ -90,7 +100,14 @@ type sidebar struct {
 	groups [2]*widget.Tabs // group subtabs, two rows of groupsPerRow
 
 	list layout.List
-	rows []gesture.Click // one click gesture per row of the largest list
+	rows []rowTag // one event tag per row of the largest list
+
+	// double-click detection: gesture.Click only counts presses within a
+	// hardcoded 200 ms, which is tighter than the OS double-click rate, so
+	// a normal double click often did not register. We track presses
+	// ourselves with a wider window instead.
+	lastClickRow  int
+	lastClickTime time.Duration
 
 	kind     sidebarKind
 	group    int // index into sidebarGroups
@@ -121,7 +138,7 @@ func newSidebar(onSelect func(kind sidebarKind, group, number int)) *sidebar {
 		names:   make(map[sidebarKey]string),
 		hidden:  make(map[int]bool),
 		boards:  make(map[jv1080.Bank]string),
-		rows:    make([]gesture.Click, jv1080.ExpansionPatchCount), // largest list: 256 expansion patches
+		rows:    make([]rowTag, jv1080.ExpansionPatchCount), // largest list: 256 expansion patches
 		list:    layout.List{Axis: layout.Vertical},
 		OnSelect: onSelect,
 	}
@@ -432,20 +449,27 @@ func (s *sidebar) layoutList(gtx layout.Context, th *widget.Theme, w int) layout
 	})
 }
 
-// layoutRow lays out one entry row and handles its double-click: a click
-// with NumClicks >= 2 selects the entry and reports it through OnSelect.
+// layoutRow lays out one entry row and handles its double-click: two
+// primary presses on the same row within doubleClickWindow select the entry
+// and report it through OnSelect.
 func (s *sidebar) layoutRow(gtx layout.Context, th *widget.Theme, w, number int) layout.Dimensions {
 	rh := gtx.Dp(sidebarRowDp)
 	cs := clip.Rect{Max: image.Pt(w, rh)}.Push(gtx.Ops)
-	s.rows[number-1].Add(gtx.Ops)
+	event.Op(gtx.Ops, &s.rows[number-1])
 	cs.Pop()
 	for {
-		ev, ok := s.rows[number-1].Update(gtx.Source)
+		ev, ok := gtx.Event(pointer.Filter{Target: &s.rows[number-1], Kinds: pointer.Press})
 		if !ok {
 			break
 		}
-		if ev.Kind == gesture.KindClick && ev.NumClicks >= 2 {
-			s.activate(s.kind, s.group, number)
+		if e, ok := ev.(pointer.Event); ok && e.Kind == pointer.Press && e.Buttons == pointer.ButtonPrimary {
+			if s.lastClickRow == number && e.Time-s.lastClickTime < doubleClickWindow {
+				s.lastClickRow = 0 // consumed: a third press starts a new pair
+				s.activate(s.kind, s.group, number)
+			} else {
+				s.lastClickRow = number
+				s.lastClickTime = e.Time
+			}
 		}
 	}
 	// row background: the selected entry is highlighted

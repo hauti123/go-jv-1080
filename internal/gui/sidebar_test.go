@@ -206,6 +206,30 @@ func TestSidebarDoubleClickSelects(t *testing.T) {
 	}
 }
 
+func TestSidebarDoubleClickWindow(t *testing.T) {
+	// two presses 400 ms apart on the same row count as a double click
+	// (Gio's gesture.Click would miss them: its window is 200 ms)
+	r := new(input.Router)
+	th := widget.DefaultTheme()
+	s, kinds, groups, numbers := newTestSidebar()
+	sidebarFrame(r, s, &th, 300, 400)
+	click(r, 100, 86, time.Second)
+	click(r, 100, 86, time.Second+400*time.Millisecond)
+	sidebarFrame(r, s, &th, 300, 400)
+	if len(*numbers) != 1 || (*numbers)[0] != 1 {
+		t.Errorf("double click 400 ms apart: OnSelect numbers = %v, want [1]", *numbers)
+	}
+
+	// presses 600 ms apart do not
+	*kinds, *groups, *numbers = nil, nil, nil
+	click(r, 100, 86+16, time.Second+2*time.Second)
+	click(r, 100, 86+16, time.Second+2*time.Second+600*time.Millisecond)
+	sidebarFrame(r, s, &th, 300, 400)
+	if len(*numbers) != 0 {
+		t.Errorf("clicks 600 ms apart selected %v, want none", *numbers)
+	}
+}
+
 func TestSidebarHideToggle(t *testing.T) {
 	r := new(input.Router)
 	th := widget.DefaultTheme()
