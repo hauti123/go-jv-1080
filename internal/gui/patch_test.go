@@ -161,6 +161,28 @@ func TestPatchEditorApplyParam(t *testing.T) {
 	}
 }
 
+func TestPatchEditorWaveNamesFromBoardConfig(t *testing.T) {
+	// with XP-C configured to the SR-JV80-12, an EXP-C tone shows its wave names
+	p, _ := newTestEditor()
+	p.SetExpansionBoards(jv1080.ExpansionConfig{jv1080.BankExpC: "SR-JV80-12"})
+	p.applyParam("patch/temp/tone/1/group", 2)
+	p.applyParam("patch/temp/tone/1/groupid", 2) // EXP-C = slot XP-C
+	if got := p.waves[1].grp.Value(); got != 4 {
+		t.Errorf("wave switch = %d, want 4 (EXP-C)", got)
+	}
+	opts := p.waves[1].dd.Options
+	if len(opts) != 255 || opts[0] != "001 Phrase MENU1" || opts[254] != "255 TR727Quijada" {
+		t.Errorf("EXP-C options = %d entries %q..%q, want 255 \"001 Phrase MENU1\"..\"255 TR727Quijada\"", len(opts), opts[0], opts[254])
+	}
+	// without a board config the same group stays number-only
+	p2, _ := newTestEditor()
+	p2.applyParam("patch/temp/tone/1/group", 2)
+	p2.applyParam("patch/temp/tone/1/groupid", 2)
+	if opts := p2.waves[1].dd.Options; len(opts) != 255 || opts[0] != "001" {
+		t.Errorf("unconfigured EXP-C options = %d entries starting %q, want 255 starting \"001\"", len(opts), opts[0])
+	}
+}
+
 func TestPatchEditorWaveSwitchSends(t *testing.T) {
 	p, out := newTestEditor()
 	p.waves[1].grp.OnChange(3) // EXP-B = group 2, id 1

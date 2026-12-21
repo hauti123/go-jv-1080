@@ -4,10 +4,12 @@ package jv1080
 // The 256 patch names (index 0 = patch 001) are transcribed from Roland's
 // patch listing doc/roland-expansion-board-sr-jv80-12-hiphop-collection-
 // patch-listing-1.pdf. (The PDF prints patch 152 "JUNO Pluck" as "151";
-// corrected here by sequence position.)
+// corrected here by sequence position.) The 255 wave names live in
+// waves_sr_jv80_12.go.
 var boardSRJV8012 = ExpansionBoard{
 	Model: "SR-JV80-12",
 	Name:  "Hip Hop Collection",
+	Waves: waveNamesSRJV8012,
 	Patches: []string{
 		"Phat Boyz", // 001
 		"Saxy Hit", // 002

@@ -15,15 +15,21 @@ import (
 const ExpansionPatchCount = 256
 
 // ExpansionBoard describes an SR-JV80 expansion board: the model string,
-// the collection name and — once transcribed from Roland's patch listing
-// — the 256 patch names (index 0 = patch 001). The patch contents of a
+// the collection name and — once transcribed from Roland's patch listing —
+// the 256 patch names (index 0 = patch 001). The patch contents of a
 // board are fixed (they only change when a different board is installed),
 // so the patch lists of the expansion slots are static data selected by
 // the board configuration instead of being read from the device.
+//
+// Waves holds the board's 255 wave names (index 0 = wave 001) once
+// transcribed from the board's wave listing PDF; the list lives in its
+// own file, waves_sr_jv80_XX.go. It is nil for boards whose wave listing
+// has not been transcribed yet.
 type ExpansionBoard struct {
 	Model   string
 	Name    string
 	Patches []string // len ExpansionPatchCount when known, nil otherwise
+	Waves   []string // len 255 when transcribed, nil otherwise
 }
 
 // expansionBoards registers all known boards by model string. Each board

@@ -210,6 +210,9 @@ func (a *App) SetDevice(c *jv1080.Client) {
 // are static per board).
 func (a *App) SetExpansionBoards(boards jv1080.ExpansionConfig) {
 	a.sidebar.SetExpansionBoards(boards)
+	if pe, ok := a.screen.(*patchEditor); ok {
+		pe.SetExpansionBoards(boards)
+	}
 	if a.w != nil {
 		a.w.Invalidate()
 	}

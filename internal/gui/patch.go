@@ -46,6 +46,7 @@ type patchEditor struct {
 	efxPrmSw map[string]*widget.Toggle   // efxprm key -> 2-way switch, used when the current EFX type's spec for the slot has exactly two values
 	efxPrmDD map[string]*widget.Dropdown // efxprm key -> dropdown, used when the current EFX type's spec for the slot is an enum whose options do not fit a knob readout or exceed 6 entries
 	waves   map[int]*waveSel            // tone 1-4 -> wave group + wave number dropdowns
+	expBoards jv1080.ExpansionConfig     // installed expansion boards per slot (from the YAML config), resolves EXP wave names
 	name    *widget.TextField
 	efxType int            // last known EFX type (wire value 0-39), drives the efxprm knob titles/ranges/formats, the ctrl-target labels and the EQ widget visibility
 	efxWire map[string]int // efxprm key -> last known wire byte (0-127); the knob UI value may be signed (pan/feedback/...), so the wire value is tracked separately
@@ -256,6 +257,14 @@ func spectrumCurvePoints() []widget.CurvePoint {
 		}
 	}
 	return pts
+}
+
+// SetExpansionBoards installs the expansion board configuration (slot ->
+// board model) read from the YAML config file. The wave dropdowns of the
+// tone tabs use it to show the wave names of the installed board when a
+// patch from that expansion slot (EXP-A..D) is loaded.
+func (p *patchEditor) SetExpansionBoards(boards jv1080.ExpansionConfig) {
+	p.expBoards = boards
 }
 
 // newPatchEditor returns the patch edit screen with all widgets created
@@ -888,7 +897,7 @@ func (p *patchEditor) addWaveSel(t int) {
 		w.group, w.groupID = src.Group, src.GroupID
 		p.send(keyGroup, src.Group)
 		p.send(keyGroupID, src.GroupID)
-		opts := jv1080.WaveOptions(src.Group, src.GroupID)
+		opts := jv1080.WaveOptions(p.expBoards, src.Group, src.GroupID)
 		w.dd.SetOptions(opts)
 		// clamp the wave number into the new group's range
 		if n := w.dd.Value() + 1; n > len(opts) {
@@ -896,7 +905,7 @@ func (p *patchEditor) addWaveSel(t int) {
 			p.send(keyNumber, len(opts))
 		}
 	}
-	w.dd = widget.NewDropdown("WAVE", keyNumber, jv1080.WaveOptions(0, 1))
+	w.dd = widget.NewDropdown("WAVE", keyNumber, jv1080.WaveOptions(p.expBoards, 0, 1))
 	w.dd.OnChange = func(i int) { p.send(keyNumber, i+1) }
 	p.waves[t] = w
 }
@@ -2111,7 +2120,7 @@ func (p *patchEditor) applyParam(key string, value any) {
 		if key == base+"/group" || key == base+"/groupid" {
 			if idx := jv1080.WaveSourceIndex(w.group, w.groupID); idx >= 0 {
 				w.grp.Set(idx)
-				w.dd.SetOptions(jv1080.WaveOptions(w.group, w.groupID))
+				w.dd.SetOptions(jv1080.WaveOptions(p.expBoards, w.group, w.groupID))
 			}
 		}
 	}
