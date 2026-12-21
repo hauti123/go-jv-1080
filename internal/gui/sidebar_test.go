@@ -488,6 +488,18 @@ type testError struct{}
 
 func (*testError) Error() string { return "test error" }
 
+func TestAppSelectAbortsNameLoad(t *testing.T) {
+	a := NewApp(nil)
+	a.loadNames(sidebarPatch, 0) // no device: just bumps the generation
+	gen := a.nameGen
+	// a clean editor goes straight to doSelect, which must abort any
+	// in-flight name load so its RQ1 stream cannot stall the selection
+	a.requestSelect(sidebarPatch, 2, 5)
+	if a.nameGen != gen+1 {
+		t.Errorf("nameGen after select = %d, want %d (name load aborted)", a.nameGen, gen+1)
+	}
+}
+
 func TestAppLoadNamesWithoutDevice(t *testing.T) {
 	a := NewApp(nil)
 	// no device: must be a no-op and must not block or panic

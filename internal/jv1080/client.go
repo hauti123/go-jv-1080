@@ -26,6 +26,11 @@ type Client struct {
 
 	mu       sync.Mutex
 	paramCbs []func(key string, value any)
+
+	// reqMu serializes RQ1/DT1 round trips: the JV-1080 answers data
+	// requests one at a time, and concurrent requests would queue up
+	// on the device and hit the timeout (making the GUI unresponsive).
+	reqMu sync.Mutex
 }
 
 // NewClient returns a client talking to the device with the given device
@@ -43,8 +48,12 @@ func (c *Client) SetTimeout(d time.Duration) { c.timeout = d }
 // DeviceID returns the device ID the client talks to.
 func (c *Client) DeviceID() uint8 { return c.deviceID }
 
-// request sends an RQ1 and waits for the DT1 answer.
+// request sends an RQ1 and waits for the DT1 answer. Requests are
+// serialized (reqMu): concurrent RQ1s would queue on the device and
+// could time out even though the device is alive.
 func (c *Client) request(addr message.Address, size int) (message.DataSet, error) {
+	c.reqMu.Lock()
+	defer c.reqMu.Unlock()
 	req := message.DataRequest{DeviceID: c.deviceID, Address: addr, Size: size}
 	return c.dev.Request(req, c.timeout, func(ds message.DataSet) bool {
 		return len(ds.Data) == size

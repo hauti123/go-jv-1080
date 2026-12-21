@@ -232,6 +232,10 @@ func (a *App) requestSelect(kind sidebarKind, group, number int) {
 func (a *App) doSelect(kind sidebarKind, group, number int) {
 	a.mu.Lock()
 	c := a.client
+	// abort any in-flight sidebar name load: its stream of RQ1s would
+	// otherwise queue up on the device ahead of the selection's requests
+	// and make the selection stall until timeouts
+	a.nameGen++
 	a.mu.Unlock()
 	if c == nil {
 		a.setStatus("no device connected")
@@ -281,6 +285,9 @@ func (a *App) applyLoad(lr loadResult) {
 		a.screen.loadPatch(lr.patch)
 		a.sidebar.setSelected(lr.kind, lr.group, lr.number)
 		a.setStatus(fmt.Sprintf("%s %03d loaded", sidebarGroups[lr.group].label, lr.number))
+		// resume filling the visible list's entry names (aborted by the
+		// selection above)
+		a.loadNames(lr.kind, lr.group)
 		return
 	}
 	a.sidebar.setSelected(lr.kind, lr.group, lr.number)
