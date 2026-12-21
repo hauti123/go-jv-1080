@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"log"
+	"os"
 	"sync"
 
 	"gioui.org/app"
@@ -63,6 +64,11 @@ type App struct {
 	dlgScrim   dialogTag
 	dlgDiscard dialogTag
 	dlgCancel  dialogTag
+
+	// OnExit, if set, is called when the window is closed, right before
+	// the process is terminated (see Main). Use it for cleanup that a
+	// deferred call in the caller's main function would never reach.
+	OnExit func()
 }
 
 // dialogTag is the event tag of a warning dialog button or the scrim.
@@ -122,14 +128,26 @@ func NewApp(docs map[string]string) *App {
 
 // Main creates the application window and runs the event loop until the
 // window is closed. It must be called from the main goroutine.
+//
+// On desktop platforms app.Main blocks forever, so Main never returns:
+// once the window is closed (DestroyEvent), the event-loop goroutine runs
+// the OnExit hook (if set) and then terminates the process with os.Exit.
+// Without that, lingering goroutines (e.g. the MIDI listener) would keep
+// the process alive after the window is gone.
 func (a *App) Main(title string, width, height unit.Dp) {
 	go func() {
 		w := new(app.Window)
 		w.Option(app.Title(title), app.Size(width, height))
 		a.w = w
-		if err := a.run(w); err != nil {
-			log.Fatal(err)
+		err := a.run(w)
+		if a.OnExit != nil {
+			a.OnExit()
 		}
+		if err != nil {
+			log.Print(err)
+			os.Exit(1)
+		}
+		os.Exit(0)
 	}()
 	app.Main()
 }
