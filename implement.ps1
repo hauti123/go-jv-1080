@@ -1,9 +1,20 @@
 # Usage: .\implement.ps1 20
-# Fetches GitHub issue/PR #<n> of this repo, then starts Vibe in a git worktree
-# named issue-<n>-<slug-of-title> (branch vibe/issue-<n>-<slug>, based on
-# origin/main). The issue text is passed as the initial prompt; Vibe is
-# expected to read it, plan, and wait for a go-ahead before implementing
-# (see AGENT.md, "Issue-driven work"). Deliberately no --yolo.
+# Fetches GitHub issue/PR #<n> of this repo, creates (or reuses) a git worktree
+# for it, and starts Vibe there with the issue text as initial prompt.
+#
+# Worktree: <repo>\..\<reponame>-worktrees\issue-<n>-<slug-of-title>
+# Branch:   vibe/issue-<n>-<slug>, based on origin/main.
+#
+# NOTE: the worktree is created here with plain git and Vibe is started with
+# --workdir, NOT with `vibe --worktree`: on this machine vibe's own worktree
+# preparation hangs (its spawned `git config` subprocess never returns), which
+# leaves a half-created claim and an empty worktree dir and the TUI then sits
+# at "Generating..." forever with 0 context.
+#
+# Vibe is expected to read the issue, plan, and wait for a go-ahead before
+# implementing (see AGENT.md, "Issue-driven work"). Runs with --yolo so tool
+# calls are auto-approved; the plan-then-wait workflow is enforced via the
+# prompt and AGENT.md, not via approval prompts.
 param(
     [Parameter(Mandatory = $true, Position = 0)]
     [ValidateRange(1, [int]::MaxValue)]
@@ -11,7 +22,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-Set-Location $PSScriptRoot   # main checkout of go-jv-1080
+Set-Location $PSScriptRoot   # main checkout of the repo
 
 # --- repo coordinates (owner/name) from the origin remote -------------------
 $remoteUrl = git remote get-url origin
@@ -51,6 +62,30 @@ $slug = ((@($slug -split '-' | Where-Object { $_ } | Select-Object -First 6)) -j
 if ($slug.Length -gt 40) { $slug = $slug.Substring(0, 40).Trim('-') }
 if (-not $slug) { $slug = "issue-$IssueNo" }
 $worktreeName = "issue-$IssueNo-$slug"
+$branch  = "vibe/$worktreeName"
+$wtRoot  = Join-Path (Split-Path $PSScriptRoot -Parent) "$((Get-Item $PSScriptRoot).Name)-worktrees"
+$wtPath  = Join-Path $wtRoot $worktreeName
+
+# --- create (or reuse) the worktree with plain git ---------------------------
+New-Item -ItemType Directory -Force -Path $wtRoot | Out-Null
+git worktree prune                                   # drop stale registrations
+git fetch origin 2>$null                            # best effort: base = origin/main
+
+if (Test-Path $wtPath) {
+    if (-not (Test-Path "$wtPath\.git")) {
+        Write-Error "$wtPath exists but is not a git worktree. Remove it manually and retry."; exit 1
+    }
+    Write-Host "Reusing existing worktree: $wtPath"
+} else {
+    $branchExists = git rev-parse --verify --quiet "refs/heads/$branch"
+    if ($branchExists) {
+        git worktree add "$wtPath" "$branch"
+    } else {
+        git worktree add -b "$branch" "$wtPath" origin/main
+    }
+    if ($LASTEXITCODE -ne 0) { Write-Error "git worktree add failed (exit $LASTEXITCODE)."; exit 1 }
+    Write-Host "Created worktree: $wtPath (branch $branch, base origin/main)"
+}
 
 # --- build the initial prompt (single line, double quotes stripped so the
 # --- native argument survives PowerShell quoting) ---------------------------
@@ -71,6 +106,7 @@ $prompt += " Read the issue, explore the relevant code, then present a short pla
 
 Write-Host "Issue:   [$kind #$IssueNo] $($issueData.title)"
 Write-Host "URL:     $($issueData.html_url)"
-Write-Host "Worktree/branch: vibe/$worktreeName"
+Write-Host "Worktree: $wtPath"
+Write-Host "Branch:   $branch"
 Write-Host 'Starting Vibe ...'
-vibe --worktree $worktreeName --trust $prompt
+vibe --workdir $wtPath --trust --yolo $prompt
