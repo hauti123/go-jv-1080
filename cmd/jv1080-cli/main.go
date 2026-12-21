@@ -14,6 +14,7 @@
 //	-outnum int   MIDI output port number, used when -out is empty (default 0)
 //	-innum int    MIDI input port number, used when -in is empty (default 0)
 //	-devid string device ID in hex (default "10" = unit 17)
+//	-version      print build version (commit and build date/time) and exit
 //
 // Commands (run "jv1080-cli help" for the full list):
 //
@@ -38,6 +39,7 @@ import (
 	"go-jv-1080/internal/jv1080"
 	"go-jv-1080/internal/midi"
 	"go-jv-1080/internal/midi/message"
+	"go-jv-1080/internal/version"
 )
 
 var (
@@ -46,18 +48,28 @@ var (
 	outNum   = flag.Int("outnum", 0, "MIDI output port number (used when -out is empty)")
 	inNum    = flag.Int("innum", 0, "MIDI input port number (used when -in is empty)")
 	deviceID = flag.String("devid", "10", "device ID in hex")
+	showVer  = flag.Bool("version", false, "print build version (commit and build date/time) and exit")
 )
 
 func main() {
 	flag.Parse()
+	// -version works without a device.
+	if *showVer {
+		fmt.Println(version.String())
+		return
+	}
 	args := flag.Args()
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "usage: jv1080-cli [flags] <command> [args] (try: help)")
 		os.Exit(2)
 	}
-	// help works without a device.
+	// help and version work without a device.
 	if args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		printHelp()
+		return
+	}
+	if args[0] == "version" {
+		fmt.Println(version.String())
 		return
 	}
 	dev, err := midi.OpenDevice(*outName, *inName, *outNum, *inNum)
@@ -103,8 +115,11 @@ func run(c *jv1080.Client, args []string) error {
 	case "help", "--help", "-h":
 		printHelp()
 		return nil
+	case "version":
+		fmt.Println(version.String())
+		return nil
 	}
-	return fmt.Errorf("unknown command %q (want set, get, note or help)", args[0])
+	return fmt.Errorf("unknown command %q (want set, get, note, version or help)", args[0])
 }
 
 func runSet(c *jv1080.Client, args []string) error {
@@ -218,8 +233,11 @@ Flags:
   -outnum int    MIDI output port number, used when -out is empty (default 0)
   -innum int     MIDI input port number, used when -in is empty (default 0)
   -devid string  device ID in hex (default "10" = unit 17)
+  -version       print build version (commit and build date/time) and exit
 
 Commands:
+  version
+        print build version (same as -version)
   set panelmode <patch|performance|gm|1|2|3>
         switch the panel mode
   set patch select <bank> <number>

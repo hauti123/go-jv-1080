@@ -39,6 +39,7 @@ Go module `go-jv-1080` (go.mod: Go 1.24.2+; toolchain here: go1.27.3 windows/amd
 
 - CLI: `go build -o jv1080-cli.exe ./cmd/jv1080-cli`
 - GUI: `go build -o jv1080-gui.exe ./cmd/jv1080-gui`
+- To embed the commit and build date/time into the binaries (issue #35), build via `scripts/build.ps1` (adds `-ldflags -X go-jv-1080/internal/version.Commit=… -X …BuildTime=…`); a plain `go build` still embeds the commit via the go tool's VCS build info (see `internal/version`). `jv1080-cli -version` prints it, the GUI shows it in the upper left corner.
 - After any code change that affects an executable, rebuild the respective .exe (CLI and/or GUI) so the binary always matches the source.
 - `cmd/gui-proto` is a throwaway prototype — skip it unless the user says otherwise.
 - Sanity checks: `go vet ./...`, `go test ./...`.
