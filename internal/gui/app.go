@@ -3,6 +3,7 @@ package gui
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"log"
 	"os"
 	"sync"
@@ -19,6 +20,7 @@ import (
 	"go-jv-1080/internal/gui/widget"
 	"go-jv-1080/internal/jv1080"
 	"go-jv-1080/internal/midi/player"
+	"go-jv-1080/internal/version"
 )
 
 // channelSender adapts the jv1080 client to the player.Sender interface:
@@ -462,8 +464,14 @@ drained3:
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				// MIDI player header: always visible above the GUI
-				// parts, as a fixed-width block on the right side
+				// parts, as a fixed-width block on the right side; the
+				// build version (commit + build date/time) sits in the
+				// upper left corner
 				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						cell := gtx.Dp(widget.FontCellDp)
+						return widget.DrawPixelTextColor(gtx, version.String(), cell, a.th.Sub, color.NRGBA{})
+					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						// must return the full share so the bar is
 						// placed at the right edge
