@@ -587,6 +587,13 @@ func (c *Client) NoteOff(channel uint8, note uint8) error {
 	return c.dev.SendMessage(message.NoteOn{Channel: channel, Note: note, Velocity: 0})
 }
 
+// SendChannel sends a raw channel voice message (note on/off, control
+// change, program change, pitch bend, ...) to the device, e.g. for the
+// integrated MIDI file player.
+func (c *Client) SendChannel(raw []byte) error {
+	return c.dev.SendMessages(raw)
+}
+
 // Panel mode constants of the JV-1080.
 const (
 	PanelModePatch       = 1
