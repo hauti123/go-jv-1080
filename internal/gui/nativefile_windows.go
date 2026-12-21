@@ -48,9 +48,27 @@ var (
 	procGetOpenFileNameW = comdlg32.NewProc("GetOpenFileNameW")
 )
 
+// utf16z converts the parts to UTF-16, each part NUL-terminated, and
+// returns the combined buffer (for double-NUL-terminated API strings
+// pass a final empty part). The result always has at least one element.
+func utf16z(parts ...string) []uint16 {
+	var out []uint16
+	for _, p := range parts {
+		u, err := windows.UTF16FromString(p)
+		if err != nil {
+			continue
+		}
+		out = append(out, u...) // includes the terminating NUL
+	}
+	if len(out) == 0 {
+		out = []uint16{0}
+	}
+	return out
+}
+
 // utf16p returns a pointer to a NUL-terminated UTF-16 string.
 func utf16p(s string) *uint16 {
-	u, _ := windows.UTF16FromString(s)
+	u := utf16z(s)
 	return &u[0]
 }
 
@@ -59,7 +77,8 @@ func utf16p(s string) *uint16 {
 // file. On Windows handled is always true; path is empty when the user
 // cancelled the dialog.
 func pickMIDIFile(initialDir string) (path string, handled bool) {
-	filter := utf16p("MIDI files (*.mid;*.midi)\x00*.mid;*.midi\x00All files (*.*)\x00*.*\x00\x00")
+	filterBuf := utf16z("MIDI files (*.mid;*.midi)", "*.mid;*.midi", "All files (*.*)", "*.*", "")
+	filter := &filterBuf[0]
 	title := utf16p("Select MIDI file")
 	defExt := utf16p("mid")
 	buf := make([]uint16, 32768)
