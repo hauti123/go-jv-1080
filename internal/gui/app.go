@@ -468,70 +468,67 @@ drained3:
 	}
 
 	paint.Fill(gtx.Ops, a.th.Background)
-	dims := layout.UniformInset(unit.Dp(18)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				// Header row: always visible above the GUI parts; the
-				// build version (commit + build date/time) sits in the
-				// upper left corner, the tone mixer and the MIDI player
-				// as blocks on the right side (mixer directly left of
-				// the player bar)
-				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return layout.UniformInset(unit.Dp(18)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						cell := gtx.Dp(widget.FontCellDp)
-						return widget.DrawPixelTextColor(gtx, version.String(), cell, a.th.Sub, color.NRGBA{})
+						// Header row: always visible above the GUI parts; the
+						// build version (commit + build date/time) sits in the
+						// upper left corner, the tone mixer and the MIDI player
+						// as blocks on the right side (mixer directly left of
+						// the player bar)
+						return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								cell := gtx.Dp(widget.FontCellDp)
+								return widget.DrawPixelTextColor(gtx, version.String(), cell, a.th.Sub, color.NRGBA{})
+							}),
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								// must return the full share so the mixer and
+								// the bar are placed at the right edge
+								return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, gtx.Dp(unit.Dp(barRow1Dp + barRow2Dp + barRow3Dp)))}
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								// tone mixer directly left of the MIDI player
+								return a.mixer.Layout(gtx, &a.th)
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return layout.Dimensions{Size: image.Pt(gtx.Dp(unit.Dp(6)), gtx.Dp(unit.Dp(barRow1Dp + barRow2Dp + barRow3Dp)))}
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return a.bar.Layout(gtx, &a.th)
+							}),
+						)
 					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						// must return the full share so the mixer and
-						// the bar are placed at the right edge
-						return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, gtx.Dp(unit.Dp(barRow1Dp + barRow2Dp + barRow3Dp)))}
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						// tone mixer directly left of the MIDI player
-						return a.mixer.Layout(gtx, &a.th)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Dimensions{Size: image.Pt(gtx.Dp(unit.Dp(6)), gtx.Dp(unit.Dp(barRow1Dp + barRow2Dp + barRow3Dp)))}
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return a.bar.Layout(gtx, &a.th)
-					}),
-				)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				a.mu.Lock()
-				s := a.status
-				a.mu.Unlock()
-				cell := gtx.Dp(widget.FontCellDp)
-				sz := widget.PixelTextSize(s, cell)
-				x := (gtx.Constraints.Max.X - sz.X) / 2
-				if x < 0 {
-					x = 0
-				}
-				var d layout.Dimensions
-				widget.Offset(gtx, x, 0, func() { d = widget.DrawPixelText(gtx, s, cell) })
-				return layout.Dimensions{Size: image.Point{X: gtx.Constraints.Max.X, Y: d.Size.Y + gtx.Dp(unit.Dp(10))}}
-			}),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return a.sidebar.layoutToggle(gtx, &a.th)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if !a.sidebar.visible {
-							return layout.Dimensions{}
-						}
-						return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return a.sidebar.Layout(gtx, &a.th)
-						})
-					}),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return a.screen.Layout(gtx, &a.th)
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return a.sidebar.layoutToggle(gtx, &a.th)
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								if !a.sidebar.visible {
+									return layout.Dimensions{}
+								}
+								return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return a.sidebar.Layout(gtx, &a.th)
+								})
+							}),
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								return a.screen.Layout(gtx, &a.th)
+							}),
+						)
 					}),
 				)
-			}),
-		)
-	})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			// message line at the bottom (issue #42): a full-width bar at
+			// the bottom edge of the window, outside the content inset;
+			// as a rigid row it stays visible even when the window is too
+			// small for the content above it
+			return a.layoutStatus(gtx)
+		}),
+	)
 	// the warning dialog and the player modals are drawn as modal overlays
 	// on top of everything
 	if a.pending != nil {
@@ -539,6 +536,27 @@ drained3:
 	}
 	a.bar.layoutModals(gtx)
 	return dims
+}
+
+// layoutStatus draws the message line as a bar along the bottom edge of the
+// window. It is laid out outside the content inset, so it spans the whole
+// window width; as the last rigid row of the outer layout it is always
+// visible, even when the window is too small for the content above it.
+func (a *App) layoutStatus(gtx layout.Context) layout.Dimensions {
+	a.mu.Lock()
+	s := a.status
+	a.mu.Unlock()
+	cell := gtx.Dp(widget.FontCellDp)
+	sz := widget.PixelTextSize(s, cell)
+	pad := gtx.Dp(unit.Dp(6))
+	h := sz.Y + 2*pad
+	w := gtx.Constraints.Max.X
+	// bar background with a separator line on top, so the message line
+	// reads as a distinct strip across the whole window width
+	widget.FillRect(gtx, 0, 0, float32(w), float32(h), a.th.PanelBot)
+	widget.FillRect(gtx, 0, 0, float32(w), 1, a.th.Border)
+	widget.Offset(gtx, pad, (h-sz.Y)/2, func() { widget.DrawPixelText(gtx, s, cell) })
+	return layout.Dimensions{Size: image.Point{X: w, Y: h}}
 }
 
 // layoutDialog draws the "discard changes?" warning as a modal overlay
