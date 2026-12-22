@@ -57,6 +57,7 @@ type App struct {
 	sidebar *sidebar
 	player  *player.Player
 	bar     *playerBar
+	mixer   *mixer
 
 	// pending is a sidebar selection that waits for confirmation because
 	// the current patch has unsaved changes (see the warning dialog).
@@ -153,6 +154,7 @@ func NewApp(docs map[string]string) *App {
 	}
 	a.bar = newPlayerBar(a.player, &a.th)
 	a.bar.onStatus = a.setStatus
+	a.mixer = newMixer(a.send)
 	return a
 }
 
@@ -202,6 +204,7 @@ func (a *App) SetDevice(c *jv1080.Client) {
 		}
 	})
 	a.screen.initDevice(c)
+	a.mixer.initDevice(c)
 	a.loadNames(a.sidebar.kind, a.sidebar.group)
 }
 
@@ -324,6 +327,7 @@ func (a *App) applyLoad(lr loadResult) {
 	}
 	if lr.patch != nil {
 		a.screen.loadPatch(lr.patch)
+		a.mixer.loadPatch(lr.patch)
 		a.sidebar.setSelected(lr.kind, lr.group, lr.number)
 		a.setStatus(fmt.Sprintf("%s %03d loaded", sidebarGroups[lr.group].label, lr.number))
 		// resume filling the visible list's entry names (aborted by the
@@ -422,6 +426,7 @@ func (a *App) layout(gtx layout.Context, w *app.Window) layout.Dimensions {
 		select {
 		case up := <-a.updates:
 			a.screen.applyParam(up.key, up.value)
+			a.mixer.applyParam(up.key, up.value)
 			dirty = true
 		default:
 			goto drained
@@ -463,19 +468,27 @@ drained3:
 	dims := layout.UniformInset(unit.Dp(18)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				// MIDI player header: always visible above the GUI
-				// parts, as a fixed-width block on the right side; the
+				// Header row: always visible above the GUI parts; the
 				// build version (commit + build date/time) sits in the
-				// upper left corner
+				// upper left corner, the tone mixer and the MIDI player
+				// as blocks on the right side (mixer directly left of
+				// the player bar)
 				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						cell := gtx.Dp(widget.FontCellDp)
 						return widget.DrawPixelTextColor(gtx, version.String(), cell, a.th.Sub, color.NRGBA{})
 					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						// must return the full share so the bar is
-						// placed at the right edge
+						// must return the full share so the mixer and
+						// the bar are placed at the right edge
 						return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, gtx.Dp(unit.Dp(barRow1Dp + barRow2Dp + barRow3Dp)))}
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						// tone mixer directly left of the MIDI player
+						return a.mixer.Layout(gtx, &a.th)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Dimensions{Size: image.Pt(gtx.Dp(unit.Dp(6)), gtx.Dp(unit.Dp(barRow1Dp + barRow2Dp + barRow3Dp)))}
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return a.bar.Layout(gtx, &a.th)
