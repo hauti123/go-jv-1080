@@ -214,7 +214,7 @@ func TestMixerLayoutSmoke(t *testing.T) {
 	var sent []sentParam
 	m := newTestMixer(&sent)
 	r := new(input.Router)
-	mixerFrame(r, m, &th, 400, 100)
+	mixerFrame(r, m, &th, 900, 300)
 }
 
 func TestMixerMButtonClick(t *testing.T) {
@@ -222,13 +222,13 @@ func TestMixerMButtonClick(t *testing.T) {
 	var sent []sentParam
 	m := newTestMixer(&sent)
 	r := new(input.Router)
-	mixerFrame(r, m, &th, 400, 100)
-	// tone 1 strip starts at x=3 (pad), M button at bx=3+(46-30)/2=11,
-	// by = 3+9+1+28+2+9+2 = 54, size 14 -> click its center (18, 61)
+	mixerFrame(r, m, &th, 900, 300)
+	// tone 1 strip starts at x=9 (pad); M button: bx = 9+(138-90)/2 = 33,
+	// by = 9+27+3+84+6+27+6 = 162, size 42 -> click its center (54, 183)
 	tm := time.Second
-	r.Queue(pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: f32.Pt(18, 61), PointerID: 1, Time: tm})
-	r.Queue(pointer.Event{Kind: pointer.Release, Position: f32.Pt(18, 61), PointerID: 1, Time: tm + time.Millisecond})
-	mixerFrame(r, m, &th, 400, 100)
+	r.Queue(pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: f32.Pt(54, 183), PointerID: 1, Time: tm})
+	r.Queue(pointer.Event{Kind: pointer.Release, Position: f32.Pt(54, 183), PointerID: 1, Time: tm + time.Millisecond})
+	mixerFrame(r, m, &th, 900, 300)
 	if m.tones[0].on {
 		t.Fatal("clicking M must mute tone 1")
 	}
@@ -237,22 +237,79 @@ func TestMixerMButtonClick(t *testing.T) {
 	}
 }
 
-func TestMixerFaderDragSends(t *testing.T) {
+// TestAppSendUpdatesScreenAndMixer verifies that a parameter write
+// (e.g. from the mixer) is reflected in the patch editor widgets bound
+// to the same key and in the mixer itself — the device does not echo
+// local DT1 writes back.
+func TestAppSendUpdatesScreenAndMixer(t *testing.T) {
+	a := NewApp(nil)
+	pe := a.screen.(*patchEditor)
+	// tone switch: screen toggle + mixer M button
+	a.send("patch/temp/tone/2/switch", false)
+	if pe.toggles["patch/temp/tone/2/switch"].On() {
+		t.Fatal("screen tone 2 switch should be off after send")
+	}
+	if a.mixer.tones[1].on || !a.mixer.tones[1].mute.lit {
+		t.Fatal("mixer tone 2 should be muted (M lit) after send")
+	}
+	// efx output level: screen knob + mixer fader
+	a.send("patch/temp/tone/2/efx/outputlevel", 42)
+	if pe.knobs["patch/temp/tone/2/efx/outputlevel"].Value() != 42 {
+		t.Fatalf("screen outputlevel knob = %d, want 42", pe.knobs["patch/temp/tone/2/efx/outputlevel"].Value())
+	}
+	if a.mixer.tones[1].level.Value() != 42 {
+		t.Fatalf("mixer level fader = %d, want 42", a.mixer.tones[1].level.Value())
+	}
+	// tva pan: screen knob + mixer pan fader (signed UI units)
+	a.send("patch/temp/tone/2/tva/pan", -10)
+	if pe.knobs["patch/temp/tone/2/tva/pan"].Value() != -10 {
+		t.Fatalf("screen pan knob = %d, want -10", pe.knobs["patch/temp/tone/2/tva/pan"].Value())
+	}
+	if a.mixer.tones[1].pan.Value() != -10 {
+		t.Fatalf("mixer pan fader = %d, want -10", a.mixer.tones[1].pan.Value())
+	}
+	// master: screen knob + mixer master fader
+	a.send("patch/temp/common/level", 100)
+	if pe.knobs["patch/temp/common/level"].Value() != 100 {
+		t.Fatalf("screen master level knob = %d, want 100", pe.knobs["patch/temp/common/level"].Value())
+	}
+	if a.mixer.masterLevel.Value() != 100 {
+		t.Fatalf("mixer master fader = %d, want 100", a.mixer.masterLevel.Value())
+	}
+}
+
+// TestMixerFaderMouseDrag drags the tone 1 level fader with the mouse:
+// press near the top (high value), move to the bottom (minimum), release.
+func TestMixerFaderMouseDrag(t *testing.T) {
 	th := widget.DefaultTheme()
 	var sent []sentParam
 	m := newTestMixer(&sent)
 	r := new(input.Router)
-	mixerFrame(r, m, &th, 400, 100)
-	// tone 1 vertical fader: x = 3+(46-16)/2 = 18, y = 3+9+1 = 13, h = 28
-	// press near the top -> high value
+	mixerFrame(r, m, &th, 900, 300)
+	// tone 1 vertical fader: x = 9+(138-48)/2 = 54, y = 9+27+3 = 39,
+	// size 48x84; groove spans local y = 3..81
 	tm := time.Second
-	r.Queue(pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: f32.Pt(26, 15), PointerID: 1, Time: tm})
-	r.Queue(pointer.Event{Kind: pointer.Release, Position: f32.Pt(26, 15), PointerID: 1, Time: tm + time.Millisecond})
-	mixerFrame(r, m, &th, 400, 100)
-	if len(sent) == 0 || sent[0].key != "patch/temp/tone/1/efx/outputlevel" {
-		t.Fatalf("fader drag sends = %+v, want outputlevel write", sent)
-	}
+	// press near the top -> high value
+	r.Queue(pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: f32.Pt(78, 43), PointerID: 1, Time: tm})
+	mixerFrame(r, m, &th, 900, 300)
 	if v := m.tones[0].level.Value(); v < 100 {
-		t.Fatalf("fader near top = %d, want >= 100", v)
+		t.Fatalf("after press near top: fader = %d, want >= 100", v)
+	}
+	// drag to the bottom -> minimum
+	r.Queue(pointer.Event{Kind: pointer.Move, Buttons: pointer.ButtonPrimary, Position: f32.Pt(78, 120), PointerID: 1, Time: tm + time.Millisecond})
+	mixerFrame(r, m, &th, 900, 300)
+	r.Queue(pointer.Event{Kind: pointer.Release, Position: f32.Pt(78, 120), PointerID: 1, Time: tm + 2*time.Millisecond})
+	mixerFrame(r, m, &th, 900, 300)
+	if v := m.tones[0].level.Value(); v != 0 {
+		t.Fatalf("after drag to bottom: fader = %d, want 0", v)
+	}
+	if len(sent) != 2 || sent[0].key != "patch/temp/tone/1/efx/outputlevel" || sent[1].key != "patch/temp/tone/1/efx/outputlevel" {
+		t.Fatalf("drag sends = %+v, want two outputlevel writes", sent)
+	}
+	if hi, ok := sent[0].value.(int); !ok || hi < 100 {
+		t.Fatalf("first drag write = %v, want >= 100", sent[0].value)
+	}
+	if lo, ok := sent[1].value.(int); !ok || lo != 0 {
+		t.Fatalf("second drag write = %v, want 0", sent[1].value)
 	}
 }

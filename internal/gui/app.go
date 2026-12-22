@@ -237,18 +237,21 @@ func (a *App) sendGroupAvailable(group int, available bool) {
 }
 
 // send writes a changed parameter to the device immediately, addressed by
-// its path-like key with the UI value.
+// its path-like key with the UI value. The device does not echo local DT1
+// writes back, so the value is also applied to all widgets bound to the
+// key (screen and mixer): the originating widget is already up to date,
+// and Set is idempotent and does not call OnChange, so there is no loop.
 func (a *App) send(key string, value any) {
 	a.mu.Lock()
 	c := a.client
 	a.mu.Unlock()
 	if c == nil {
 		a.setStatus("no device connected")
-		return
-	}
-	if err := c.SetParameter(key, value); err != nil {
+	} else if err := c.SetParameter(key, value); err != nil {
 		a.setStatus(fmt.Sprintf("write %s failed: %v", key, err))
 	}
+	a.screen.applyParam(key, value)
+	a.mixer.applyParam(key, value)
 }
 
 func (a *App) setStatus(s string) {
