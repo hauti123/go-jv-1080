@@ -368,12 +368,12 @@ func TestAppApplyLoadInitializesEditor(t *testing.T) {
 	}
 
 	// a failed load keeps the editor untouched and reports the error
-	// (OnChange only marks dirty + sends; the knob value stays at the
-	// loaded 99)
+	// (send feeds the value back into the widgets, so the knob shows the
+	// user's edit 11; the failed load must not reset it to the loaded 99)
 	ed.knobs["patch/temp/common/level"].OnChange(11)
 	a.applyLoad(loadResult{kind: sidebarPatch, group: 1, number: 8, err: errTest})
-	if got := ed.knobs["patch/temp/common/level"].Value(); got != 99 {
-		t.Errorf("level knob after failed load = %d, want 99 (untouched)", got)
+	if got := ed.knobs["patch/temp/common/level"].Value(); got != 11 {
+		t.Errorf("level knob after failed load = %d, want 11 (untouched)", got)
 	}
 	if !ed.dirty() {
 		t.Error("editor not dirty after edit + failed load, want dirty")
