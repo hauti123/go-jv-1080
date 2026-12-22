@@ -199,7 +199,10 @@ func (f *Fader) draw(gtx layout.Context, th *Theme, w, h int) {
 	const m = 3 // groove margin in px
 	if f.Style == FaderVertical {
 		cx := float32(w) / 2
-		gw := float32(4) // groove width
+		gw := float32(w) / 6 // groove width scales with the fader
+		if gw < 4 {
+			gw = 4
+		}
 		top, bot := float32(m), float32(h-m)
 		// groove
 		fillRect(gtx, cx-gw/2, top, gw, bot-top, th.ArcBase)
@@ -208,15 +211,26 @@ func (f *Fader) draw(gtx layout.Context, th *Theme, w, h int) {
 		if cy < bot {
 			fillRect(gtx, cx-gw/2, cy, gw, bot-cy, th.Lit)
 		}
-		// cap: metal with a marker line
-		cw, ch := float32(w-4), float32(7)
+		// cap: metal with a marker line, sized relative to the fader
+		cw := float32(w) - 4
+		ch := float32(h) / 10
+		if ch < 7 {
+			ch = 7
+		}
+		mw := float32(1)
+		if ch >= 10 {
+			mw = 2
+		}
 		x0, y0 := cx-cw/2, cy-ch/2
 		fillRect(gtx, x0-1, y0-1, cw+2, ch+2, th.PanelEdge)
 		fillRect(gtx, x0, y0, cw, ch, th.CapTop)
-		fillRect(gtx, x0, cy-0.5, cw, 1, th.Marker)
+		fillRect(gtx, x0, cy-mw/2, cw, mw, th.Marker)
 	} else {
 		cy := float32(h) / 2
-		gh := float32(4) // groove height
+		gh := float32(h) / 6 // groove height scales with the fader
+		if gh < 4 {
+			gh = 4
+		}
 		left, right := float32(m), float32(w-m)
 		// groove
 		fillRect(gtx, left, cy-gh/2, right-left, gh, th.ArcBase)
@@ -225,12 +239,20 @@ func (f *Fader) draw(gtx layout.Context, th *Theme, w, h int) {
 		if cx > left {
 			fillRect(gtx, left, cy-gh/2, cx-left, gh, th.Lit)
 		}
-		// cap: metal with a marker line
-		cw, ch := float32(7), float32(h-4)
+		// cap: metal with a marker line, sized relative to the fader
+		cw := float32(w) / 10
+		if cw < 7 {
+			cw = 7
+		}
+		ch := float32(h) - 4
+		mw := float32(1)
+		if cw >= 10 {
+			mw = 2
+		}
 		x0, y0 := cx-cw/2, cy-ch/2
 		fillRect(gtx, x0-1, y0-1, cw+2, ch+2, th.PanelEdge)
 		fillRect(gtx, x0, y0, cw, ch, th.CapTop)
-		fillRect(gtx, cx-0.5, y0, 1, ch, th.Marker)
+		fillRect(gtx, cx-mw/2, y0, mw, ch, th.Marker)
 	}
 	// optional title below (vertical) / right of (horizontal) the fader
 	if f.Title != "" {
