@@ -395,9 +395,10 @@ func TestDocOverlayRightClickSwitchAndPassthrough(t *testing.T) {
 	if p.docKey != toggleKey {
 		t.Fatalf("after right-click while open: docKey=%q, want switched to %q", p.docKey, toggleKey)
 	}
-	// 3) outside click closes in the same frame
-	r.Queue(pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: f32.Pt(770, 610), PointerID: 1, Time: 0})
-	r.Queue(pointer.Event{Kind: pointer.Release, Position: f32.Pt(770, 610), PointerID: 1, Time: time.Millisecond})
+	// 3) outside click closes in the same frame. Use the left section
+	// border, away from parameter controls and the right-edge scrollbar.
+	r.Queue(pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: f32.Pt(2, 610), PointerID: 1, Time: 0})
+	r.Queue(pointer.Event{Kind: pointer.Release, Position: f32.Pt(2, 610), PointerID: 1, Time: time.Millisecond})
 	frame()
 	if p.docKey != "" {
 		t.Fatalf("after outside click: docKey=%q, want closed", p.docKey)

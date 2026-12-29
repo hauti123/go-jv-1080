@@ -96,10 +96,10 @@ const doubleClickWindow = 500 * time.Millisecond
 type sidebar struct {
 	visible bool
 
-	tabs   *widget.Tabs   // PATCH / PERFORMANCE
+	tabs   *widget.Tabs    // PATCH / PERFORMANCE
 	groups [2]*widget.Tabs // group subtabs, two rows of groupsPerRow
 
-	list layout.List
+	list    widget.ScrollList
 	listTag rowTag // event tag of the whole entry list (pass-through)
 
 	// double-click detection: gesture.Click only counts presses within a
@@ -114,7 +114,7 @@ type sidebar struct {
 	selected int // number of the selected entry of the current list, 0 = none
 
 	names  map[sidebarKey]string  // device-read entry names
-	hidden map[int]bool          // groups whose subtab is hidden (reads failed)
+	hidden map[int]bool           // groups whose subtab is hidden (reads failed)
 	boards map[jv1080.Bank]string // expansion slot -> installed board model
 
 	toggle sidebarTag // event tag of the hide/show strip
@@ -139,7 +139,7 @@ func newSidebar(onSelect func(kind sidebarKind, group, number int)) *sidebar {
 		hidden:  make(map[int]bool),
 		boards:  make(map[jv1080.Bank]string),
 
-		list:    layout.List{Axis: layout.Vertical},
+		list:     widget.NewScrollList(layout.Vertical),
 		OnSelect: onSelect,
 	}
 	s.tabs = widget.NewTabs([]string{sidebarPatch.String(), sidebarPerformance.String()})
@@ -207,7 +207,7 @@ func (s *sidebar) rebuildGroupTabs() {
 	if !current && len(vis) > 0 {
 		s.group = vis[0]
 		s.selected = 0
-		s.list = layout.List{Axis: layout.Vertical}
+		s.list = widget.NewScrollList(layout.Vertical)
 		if s.OnShow != nil {
 			s.OnShow(s.kind, s.group)
 		}
@@ -287,7 +287,7 @@ func (s *sidebar) setKind(k sidebarKind) {
 	s.kind = k
 	s.tabs.Select(int(k))
 	s.selected = 0
-	s.list = layout.List{Axis: layout.Vertical} // reset the scroll position
+	s.list = widget.NewScrollList(layout.Vertical) // reset the scroll position
 	if s.OnShow != nil {
 		s.OnShow(s.kind, s.group)
 	}
@@ -311,7 +311,7 @@ func (s *sidebar) setGroup(g int) {
 	}
 	s.group = g
 	s.selected = 0
-	s.list = layout.List{Axis: layout.Vertical}
+	s.list = widget.NewScrollList(layout.Vertical)
 	s.syncGroupTabs()
 	if s.OnShow != nil {
 		s.OnShow(s.kind, s.group)
@@ -451,13 +451,22 @@ func (s *sidebar) layoutGroupHeader(gtx layout.Context, th *widget.Theme, w int)
 // entry and report it through OnSelect.
 func (s *sidebar) layoutList(gtx layout.Context, th *widget.Theme, w int) layout.Dimensions {
 	n := s.entryCount()
-	dims := s.list.Layout(gtx, n, func(gtx layout.Context, i int) layout.Dimensions {
-		return s.layoutRow(gtx, th, w, i+1)
+	barW := gtx.Dp(widget.ScrollbarWidthDp)
+	listW := max(0, w-barW)
+	dims := s.list.Layout(gtx, th, n, func(gtx layout.Context, i int) layout.Dimensions {
+		rowW := gtx.Constraints.Max.X
+		if rowW <= 0 || rowW > listW {
+			rowW = listW
+		}
+		return s.layoutRow(gtx, th, rowW, i+1)
 	})
 	rh := gtx.Dp(sidebarRowDp)
-	// pass-through tag over the whole list area, added after the list so it
-	// is on top but does not block the list's scroll gesture
-	cs := clip.Rect{Max: dims.Size}.Push(gtx.Ops)
+	// pass-through tag over the list viewport, excluding the scrollbar so
+	// its handle remains draggable and cannot select a row. It is added
+	// after the list so it is on top but does not block the list's scroll gesture.
+	listSize := dims.Size
+	listSize.X = max(0, listSize.X-barW)
+	cs := clip.Rect{Max: listSize}.Push(gtx.Ops)
 	pass := pointer.PassOp{}.Push(gtx.Ops)
 	event.Op(gtx.Ops, &s.listTag)
 	pass.Pop()

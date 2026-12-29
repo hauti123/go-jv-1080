@@ -34,22 +34,22 @@ type patchEditor struct {
 	send func(key string, value any)
 
 	tabs *widget.Tabs
-	list layout.List
+	list widget.ScrollList
 
-	knobs    map[string]*widget.Knob
-	toggles  map[string]*widget.Toggle      // key -> on/off switch, e.g. "patch/temp/tone/1/switch"
-	dds      map[string]*widget.Dropdown    // key -> dropdown, e.g. "patch/temp/common/efxtype"
-	switches map[string]*widget.SwitchKnob  // key -> multi-position switch, e.g. "patch/temp/common/ctrl1hold"
-	envs    map[string]*widget.Envelope // block key -> envelope, e.g. "patch/temp/tone/1/pitch"
-	eq      *widget.Curve               // the STEREO-EQ curve widget of the EFX section
-	eqSpec  *widget.Curve               // the SPECTRUM curve widget of the EFX section (8 fixed-frequency band points)
-	efxPrmSw map[string]*widget.Toggle   // efxprm key -> 2-way switch, used when the current EFX type's spec for the slot has exactly two values
-	efxPrmDD map[string]*widget.Dropdown // efxprm key -> dropdown, used when the current EFX type's spec for the slot is an enum whose options do not fit a knob readout or exceed 6 entries
-	waves   map[int]*waveSel            // tone 1-4 -> wave group + wave number dropdowns
-	expBoards jv1080.ExpansionConfig     // installed expansion boards per slot (from the YAML config), resolves EXP wave names
-	name    *widget.TextField
-	efxType int            // last known EFX type (wire value 0-39), drives the efxprm knob titles/ranges/formats, the ctrl-target labels and the EQ widget visibility
-	efxWire map[string]int // efxprm key -> last known wire byte (0-127); the knob UI value may be signed (pan/feedback/...), so the wire value is tracked separately
+	knobs     map[string]*widget.Knob
+	toggles   map[string]*widget.Toggle     // key -> on/off switch, e.g. "patch/temp/tone/1/switch"
+	dds       map[string]*widget.Dropdown   // key -> dropdown, e.g. "patch/temp/common/efxtype"
+	switches  map[string]*widget.SwitchKnob // key -> multi-position switch, e.g. "patch/temp/common/ctrl1hold"
+	envs      map[string]*widget.Envelope   // block key -> envelope, e.g. "patch/temp/tone/1/pitch"
+	eq        *widget.Curve                 // the STEREO-EQ curve widget of the EFX section
+	eqSpec    *widget.Curve                 // the SPECTRUM curve widget of the EFX section (8 fixed-frequency band points)
+	efxPrmSw  map[string]*widget.Toggle     // efxprm key -> 2-way switch, used when the current EFX type's spec for the slot has exactly two values
+	efxPrmDD  map[string]*widget.Dropdown   // efxprm key -> dropdown, used when the current EFX type's spec for the slot is an enum whose options do not fit a knob readout or exceed 6 entries
+	waves     map[int]*waveSel              // tone 1-4 -> wave group + wave number dropdowns
+	expBoards jv1080.ExpansionConfig        // installed expansion boards per slot (from the YAML config), resolves EXP wave names
+	name      *widget.TextField
+	efxType   int            // last known EFX type (wire value 0-39), drives the efxprm knob titles/ranges/formats, the ctrl-target labels and the EQ widget visibility
+	efxWire   map[string]int // efxprm key -> last known wire byte (0-127); the knob UI value may be signed (pan/feedback/...), so the wire value is tracked separately
 	// static labels of the shared EFX line naming the parameters the EFX
 	// Control Sources currently control (see EFXCtrlTarget)
 	ctrl1Label, ctrl2Label string
@@ -73,15 +73,15 @@ type patchEditor struct {
 	// height of this screen's area, listTop the y of the scrollable content
 	// within it, itemTop[key] the y of each item within the window, taking
 	// the current scroll offset (scrollPx) into account
-	viewH   int
-	listTop int
-	tabH    int
-	tabIdx  int
+	viewH    int
+	listTop  int
+	tabH     int
+	tabIdx   int
 	scrollPx int
-	secH    []int // last known height of each section of the current tab
-	secTop  []int // content-relative y of each section
-	curBaseY int  // window y of the current section's content top
-	itemTop map[string]int
+	secH     []int // last known height of each section of the current tab
+	secTop   []int // content-relative y of each section
+	curBaseY int   // window y of the current section's content top
+	itemTop  map[string]int
 }
 
 // hoverTag is the event tag of one item's hover/right-click area.
@@ -102,20 +102,20 @@ type waveSel struct {
 type itemKind int
 
 const (
-	itemKnob     itemKind = iota // a knob, looked up in knobs by key
-	itemToggle                   // an on/off switch, looked up in toggles by key
-	itemDD                       // a dropdown list, looked up in dds by key
-	itemSwitch                   // a multi-position switch knob, looked up in switches by key
-	itemWave                     // one line of a tone: SWITCH toggle + WAVE GRP + WAVE dropdowns (key = "patch/temp/tone/N")
-	itemEnv                      // an envelope editor, looked up in envs by block key
-	itemText                     // the patch name field (key = "patch/temp/common/name")
-	itemSwitchRow                // one line of switch knobs, looked up in switches by each of keys
-	itemDDPair                   // one line of two dropdowns, looked up in dds by each of keys
-	itemStructRow                // one line of the STRUCT controls: two pictogram dropdowns + two booster knobs, by keys
-	itemEQ                       // the STEREO-EQ curve widget (key = eqKey), shown only for EFX type STEREO-EQ
-	itemEQKnobs                  // the one-line knob row below the curve widget (LOW, P1, P2, HIGH, LEVEL), same visibility
-	itemEFXPrms                  // the one-line row of all effect-specific EFXPRM knobs (key = efxPrmLineKey), shown for every EFX type except STEREO-EQ
-	itemEFXShared                // the second line of the EFX section: all EFX params every effect has + ctrl-target labels (key = efxSharedLineKey)
+	itemKnob      itemKind = iota // a knob, looked up in knobs by key
+	itemToggle                    // an on/off switch, looked up in toggles by key
+	itemDD                        // a dropdown list, looked up in dds by key
+	itemSwitch                    // a multi-position switch knob, looked up in switches by key
+	itemWave                      // one line of a tone: SWITCH toggle + WAVE GRP + WAVE dropdowns (key = "patch/temp/tone/N")
+	itemEnv                       // an envelope editor, looked up in envs by block key
+	itemText                      // the patch name field (key = "patch/temp/common/name")
+	itemSwitchRow                 // one line of switch knobs, looked up in switches by each of keys
+	itemDDPair                    // one line of two dropdowns, looked up in dds by each of keys
+	itemStructRow                 // one line of the STRUCT controls: two pictogram dropdowns + two booster knobs, by keys
+	itemEQ                        // the STEREO-EQ curve widget (key = eqKey), shown only for EFX type STEREO-EQ
+	itemEQKnobs                   // the one-line knob row below the curve widget (LOW, P1, P2, HIGH, LEVEL), same visibility
+	itemEFXPrms                   // the one-line row of all effect-specific EFXPRM knobs (key = efxPrmLineKey), shown for every EFX type except STEREO-EQ
+	itemEFXShared                 // the second line of the EFX section: all EFX params every effect has + ctrl-target labels (key = efxSharedLineKey)
 )
 
 // item is one entry of a section: rows of consecutive knob items are
@@ -123,9 +123,9 @@ const (
 // their own. Composite kinds (itemSwitchRow, itemDDPair, itemStructRow)
 // use keys for the widgets of the line.
 type item struct {
-	kind  itemKind
-	key   string
-	keys  []string
+	kind itemKind
+	key  string
+	keys []string
 }
 
 // section is a titled group of items within a tab.
@@ -279,7 +279,7 @@ func newPatchEditor(send func(key string, value any), docs map[string]string) *p
 		switches:  make(map[string]*widget.SwitchKnob),
 		envs:      make(map[string]*widget.Envelope),
 		waves:     make(map[int]*waveSel),
-		list:      layout.List{Axis: layout.Vertical},
+		list:      widget.NewScrollList(layout.Vertical),
 		docs:      docs,
 		hoverTags: make(map[string]*hoverTag),
 		hover:     make(map[string]time.Time),
@@ -426,11 +426,11 @@ type switchLabel struct {
 // SOLO/POLY instead of ON/OFF.
 var controlSwitchLabels = map[string]switchLabel{
 	"patch/temp/common/assign":     {"KEY ASSIGN", "SOLO", "POLY"},
-	"patch/temp/common/legato":       {"LEGATO", "ON", "OFF"},
-	"patch/temp/common/portamento":  {"PORTA SW", "ON", "OFF"},
-	"patch/temp/common/portmode":    {"PORTA MODE", "LEGATO", "NORMAL"},
-	"patch/temp/common/porttype":    {"PORTA TYPE", "TIME", "RATE"},
-	"patch/temp/common/portstart":   {"PORTA START", "NOTE", "PITCH"},
+	"patch/temp/common/legato":     {"LEGATO", "ON", "OFF"},
+	"patch/temp/common/portamento": {"PORTA SW", "ON", "OFF"},
+	"patch/temp/common/portmode":   {"PORTA MODE", "LEGATO", "NORMAL"},
+	"patch/temp/common/porttype":   {"PORTA TYPE", "TIME", "RATE"},
+	"patch/temp/common/portstart":  {"PORTA START", "NOTE", "PITCH"},
 }
 
 // patchControlSources are the patch control source options (see
@@ -544,7 +544,7 @@ var knobWithNames = func() map[string]bool {
 		"patch/temp/common/hfdamp":   true,
 		"patch/temp/tone/1/keylower": true,
 		"patch/temp/tone/1/keyupper": true,
-		"patch/temp/tone/1/fxmdepth":  true,
+		"patch/temp/tone/1/fxmdepth": true,
 	}
 	for c := 1; c <= 3; c++ {
 		for d := 1; d <= 4; d++ {
@@ -1485,7 +1485,7 @@ func (p *patchEditor) layoutContent(gtx layout.Context, th *widget.Theme) layout
 		scroll += p.secH[j]
 	}
 	p.scrollPx = scroll
-	return p.list.Layout(gtx, len(secs), func(gtx layout.Context, i int) layout.Dimensions {
+	return p.list.Layout(gtx, th, len(secs), func(gtx layout.Context, i int) layout.Dimensions {
 		base := 0
 		for j := 0; j < i; j++ {
 			base += p.secH[j]
