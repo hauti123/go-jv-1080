@@ -10,6 +10,7 @@ import (
 
 	"gioui.org/font/gofont"
 	"gioui.org/io/event"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -1268,10 +1269,128 @@ func isWaveParam(block, name string) bool {
 	return len(segs) == 2 && segs[0] == "tone"
 }
 
+// patchTabKeyFilters are the only keyboard shortcuts handled by the patch
+// editor. TAB is a system key in Gio, so it must be named explicitly.
+var patchTabKeyFilters = []event.Filter{
+	key.Filter{Name: key.NameTab, Optional: key.ModShift},
+	key.Filter{Name: "C", Required: key.ModAlt},
+	key.Filter{Name: "1", Required: key.ModAlt},
+	key.Filter{Name: "2", Required: key.ModAlt},
+	key.Filter{Name: "3", Required: key.ModAlt},
+	key.Filter{Name: "4", Required: key.ModAlt},
+}
+
+// keyboardCaptured reports whether a text editor or an open dropdown should
+// keep its normal keyboard behavior instead of switching patch tabs.
+func (p *patchEditor) keyboardCaptured(gtx layout.Context) bool {
+	if p.name != nil && p.name.HasFocus(gtx) {
+		return true
+	}
+	for _, d := range p.dds {
+		if d != nil && d.IsOpen() {
+			return true
+		}
+	}
+	for _, d := range p.efxPrmDD {
+		if d != nil && d.IsOpen() {
+			return true
+		}
+	}
+	for _, w := range p.waves {
+		if w == nil {
+			continue
+		}
+		if (w.grp != nil && w.grp.IsOpen()) || (w.dd != nil && w.dd.IsOpen()) {
+			return true
+		}
+	}
+	return false
+}
+
+// handleTabKeys applies the patch-editor keyboard shortcuts. The filters are
+// registered only while no text editor or dropdown is capturing keys, leaving
+// those controls' normal keyboard handling untouched.
+func (p *patchEditor) handleTabKeys(gtx layout.Context) {
+	if p.keyboardCaptured(gtx) {
+		return
+	}
+	for {
+		ev, ok := gtx.Event(patchTabKeyFilters...)
+		if !ok {
+			return
+		}
+		e, ok := ev.(key.Event)
+		if !ok || e.State != key.Press {
+			continue
+		}
+		if e.Name == key.NameTab {
+			delta := 1
+			if e.Modifiers&key.ModShift != 0 {
+				delta = -1
+			}
+			p.cycleTab(delta)
+			continue
+		}
+		if e.Modifiers&key.ModAlt == 0 {
+			continue
+		}
+		switch e.Name {
+		case "C":
+			p.tabs.Select(0)
+		case "1":
+			p.tabs.Select(1)
+		case "2":
+			p.tabs.Select(2)
+		case "3":
+			p.tabs.Select(3)
+		case "4":
+			p.tabs.Select(4)
+		}
+	}
+}
+
+// cycleTab moves the selected patch tab by delta, wrapping at either end.
+func (p *patchEditor) cycleTab(delta int) {
+	n := len(p.tabs.Labels)
+	if n == 0 {
+		return
+	}
+	next := (p.tabs.Selected + delta) % n
+	if next < 0 {
+		next += n
+	}
+	p.tabs.Select(next)
+}
+
+// updateTabDimming mirrors the tone on/off switches into the tab labels and
+// reports whether any label changed. COMMON is never dimmed; selected tabs
+// keep their normal selected chrome.
+func (p *patchEditor) updateTabDimming() bool {
+	n := len(p.tabs.Labels)
+	if len(p.tabs.Dimmed) != n {
+		p.tabs.Dimmed = make([]bool, n)
+	}
+	changed := false
+	for i := range p.tabs.Dimmed {
+		dimmed := false
+		if i >= 1 && i <= 4 {
+			tg := p.toggles[toneKey(i, "", "switch")]
+			dimmed = tg != nil && !tg.On()
+		}
+		if p.tabs.Dimmed[i] != dimmed {
+			p.tabs.Dimmed[i] = dimmed
+			changed = true
+		}
+	}
+	return changed
+}
+
 // Layout renders the tab bar and the scrollable content of the selected
 // tab.
 func (p *patchEditor) Layout(gtx layout.Context, th *widget.Theme) layout.Dimensions {
 	p.now = gtx.Now
+	p.handleTabKeys(gtx)
+	p.updateTabDimming()
 	// drain the doc-overlay scrim first: a click outside the overlay
 	// closes it before anything else in this frame (a right-click on
 	// another parameter then re-opens the overlay for that parameter
@@ -1294,6 +1413,11 @@ func (p *patchEditor) Layout(gtx layout.Context, th *widget.Theme) layout.Dimens
 	)
 	if p.docKey != "" {
 		p.layoutDocOverlay(gtx, th)
+	}
+	// A tone toggle is laid out after the tab bar. If it changed state during
+	// this pass, redraw once so its tab title does not remain one frame stale.
+	if p.updateTabDimming() {
+		gtx.Execute(op.InvalidateCmd{})
 	}
 	return dims
 }

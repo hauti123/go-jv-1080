@@ -113,6 +113,9 @@ func (d *Dropdown) SetOptions(options []string) {
 // Value returns the selected index.
 func (d *Dropdown) Value() int { return d.value }
 
+// IsOpen reports whether the dropdown list is open.
+func (d *Dropdown) IsOpen() bool { return d.open }
+
 // Set selects an index programmatically (clamped to the range). It does
 // not call OnChange.
 func (d *Dropdown) Set(i int) {

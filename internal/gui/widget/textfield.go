@@ -60,6 +60,9 @@ func NewTextField(title, key string, maxLen int) *TextField {
 // Text returns the current text.
 func (t *TextField) Text() string { return t.editor.Text() }
 
+// HasFocus reports whether the embedded editor currently owns keyboard focus.
+func (t *TextField) HasFocus(gtx layout.Context) bool { return gtx.Focused(&t.editor) }
+
 // Set sets the text programmatically. It does not call OnChange.
 func (t *TextField) Set(s string) {
 	if t.MaxLen > 0 && len(s) > t.MaxLen {
