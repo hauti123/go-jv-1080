@@ -14,8 +14,11 @@ func TestParamDocsCoverAllParams(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Git checks out this document with CRLF line endings on Windows.
+	// Normalize them before applying the line-anchored heading regexp.
+	docText := strings.ReplaceAll(string(data), "\r\n", "\n")
 	docKeys := map[string]bool{}
-	for _, m := range regexp.MustCompile(`(?m)^# (patch/temp/\S+)$`).FindAllStringSubmatch(string(data), -1) {
+	for _, m := range regexp.MustCompile(`(?m)^# (patch/temp/\S+)$`).FindAllStringSubmatch(docText, -1) {
 		docKeys[m[1]] = true
 	}
 	if len(docKeys) == 0 {
