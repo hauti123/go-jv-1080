@@ -44,8 +44,8 @@ import (
 )
 
 var (
-	outName  = flag.String("out", "SERIES 208i MIDI", "MIDI output port name")
-	inName   = flag.String("in", "SERIES 208i MIDI", "MIDI input port name")
+	outName  = flag.String("out", "JV1080", "MIDI output port name")
+	inName   = flag.String("in", "JV1080", "MIDI input port name")
 	outNum   = flag.Int("outnum", 0, "MIDI output port number (used when -out is empty)")
 	inNum    = flag.Int("innum", 0, "MIDI input port number (used when -in is empty)")
 	deviceID = flag.String("devid", "10", "device ID in hex")
