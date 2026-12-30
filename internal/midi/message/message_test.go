@@ -144,3 +144,41 @@ func TestHexRoundTrip(t *testing.T) {
 		t.Error("ParseHex with invalid digits should fail")
 	}
 }
+
+func TestParseDeviceID(t *testing.T) {
+	for _, c := range []struct {
+		in      string
+		want    uint8
+		wantErr bool
+	}{
+		{"0x10", 0x10, false}, // hex with prefix: unit 17
+		{"0X10", 0x10, false},
+		{"0xff", 0xFF, false},
+		{"16", 16, false}, // decimal
+		{"10", 10, false}, // decimal 10, NOT hex 0x10
+		{"0", 0, false},
+		{"255", 255, false},
+		{"", 0, true},
+		{"0x", 0, true},
+		{"xyz", 0, true},
+		{"0x100", 0, true}, // hex overflow
+		{"256", 0, true},   // decimal overflow
+		{"-1", 0, true},
+		{" 16", 0, true},
+	} {
+		got, err := ParseDeviceID(c.in)
+		if c.wantErr {
+			if err == nil {
+				t.Errorf("ParseDeviceID(%q) = %d, want error", c.in, got)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("ParseDeviceID(%q): %v", c.in, err)
+			continue
+		}
+		if got != c.want {
+			t.Errorf("ParseDeviceID(%q) = %d, want %d", c.in, got, c.want)
+		}
+	}
+}

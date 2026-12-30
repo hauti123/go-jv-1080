@@ -15,13 +15,14 @@ import (
 //	  in: JV1080         # MIDI input port name
 //	  outnum: 0          # output port number (used when out is empty)
 //	  innum: 0           # input port number (used when in is empty)
-//	  synthdevid: "10"   # synth device ID in hex
+//	  synthdevid: "0x10" # synth device ID, decimal or 0x hex
 //
 // Out and In name the MIDI ports to open; when a name is empty the
 // respective port number (OutNum/InNum) is used instead (see
-// OpenDevice). SynthDevID is the synth's device ID in hex, e.g. "10"
-// for unit 17. An empty or missing "midi" section yields the zero
-// Config.
+// OpenDevice). SynthDevID is the synth's device ID as a decimal number
+// or 0x-prefixed hex string, e.g. "0x10" for unit 17 (parsed with
+// message.ParseDeviceID). An empty or missing "midi" section yields the
+// zero Config.
 type Config struct {
 	Out        string `yaml:"out"`
 	In         string `yaml:"in"`

@@ -16,7 +16,7 @@
 //	-in string     MIDI input port name (default: midi.in in the config file)
 //	-outnum int    MIDI output port number, used when -out is empty (default: midi.outnum)
 //	-innum int     MIDI input port number, used when -in is empty (default: midi.innum)
-//	-synthdevid string  synth device ID in hex (default: midi.synthdevid, "10" = unit 17)
+//	-synthdevid string  synth device ID, decimal or 0x hex (default: midi.synthdevid, "0x10" = unit 17)
 //	-doc string    parameter documentation file for hover overlays (default "doc/param-docs.md")
 //	-config string YAML config file with the MIDI interface and the installed expansion boards (default "config.yaml")
 //
@@ -36,7 +36,6 @@ package main
 import (
 	"flag"
 	"log"
-	"strconv"
 
 	"gioui.org/unit"
 
@@ -51,7 +50,7 @@ var (
 	inName   = flag.String("in", "", "MIDI input port name (default: from config.yaml)")
 	outNum   = flag.Int("outnum", 0, "MIDI output port number, used when -out is empty (default: from config.yaml)")
 	inNum    = flag.Int("innum", 0, "MIDI input port number, used when -in is empty (default: from config.yaml)")
-	deviceID = flag.String("synthdevid", "", "synth device ID in hex (default: from config.yaml)")
+	deviceID = flag.String("synthdevid", "", "synth device ID, decimal or 0x hex (default: from config.yaml)")
 	docFile  = flag.String("doc", "doc/param-docs.md", "parameter documentation file for hover overlays")
 	cfgFile  = flag.String("config", "config.yaml", "YAML config file with the MIDI interface and the installed expansion boards (SR-JV80-xx per slot)")
 )
@@ -119,11 +118,11 @@ func main() {
 		if *deviceID == "" {
 			log.Fatalf("jv1080-gui: no synth device ID configured (set -synthdevid or midi.synthdevid in %s)", *cfgFile)
 		}
-		id, err := strconv.ParseUint(*deviceID, 16, 8)
+		id, err := message.ParseDeviceID(*deviceID)
 		if err != nil {
-			log.Fatalf("jv1080-gui: invalid synth device ID %q: %v", *deviceID, err)
+			log.Fatalf("jv1080-gui: %v", err)
 		}
-		a.SetDevice(jv1080.NewClient(dev, uint8(id)))
+		a.SetDevice(jv1080.NewClient(dev, id))
 	}
 
 	// width doubled vs. the original 780; height is the doubled 1240 reduced by 1/3

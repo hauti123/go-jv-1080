@@ -192,7 +192,7 @@ func TestLoadExpansionConfigEmpty(t *testing.T) {
 func TestLoadExpansionConfigIgnoresMidiSection(t *testing.T) {
 	// Config files also carry a "midi" section (see internal/midi/config.go);
 	// the expansion loader must ignore it.
-	path := writeTempConfig(t, "midi:\n  out: JV1080\n  synthdevid: \"10\"\nexpansion:\n  XP-C: SR-JV80-12\n")
+	path := writeTempConfig(t, "midi:\n  out: JV1080\n  synthdevid: \"0x10\"\nexpansion:\n  XP-C: SR-JV80-12\n")
 	cfg, err := LoadExpansionConfig(path)
 	if err != nil {
 		t.Fatalf("LoadExpansionConfig: %v", err)

@@ -16,12 +16,12 @@ func writeTempConfig(t *testing.T, content string) string {
 }
 
 func TestLoadConfig(t *testing.T) {
-	path := writeTempConfig(t, "# comment\nmidi:\n  out: JV1080\n  in: JV1080\n  outnum: 1\n  innum: 2\n  synthdevid: \"10\"\nexpansion:\n  XP-C: SR-JV80-12\n")
+	path := writeTempConfig(t, "# comment\nmidi:\n  out: JV1080\n  in: JV1080\n  outnum: 1\n  innum: 2\n  synthdevid: \"0x10\"\nexpansion:\n  XP-C: SR-JV80-12\n")
 	cfg, err := LoadConfig(path)
 	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
-	want := Config{Out: "JV1080", In: "JV1080", OutNum: 1, InNum: 2, SynthDevID: "10"}
+	want := Config{Out: "JV1080", In: "JV1080", OutNum: 1, InNum: 2, SynthDevID: "0x10"}
 	if cfg != want {
 		t.Errorf("LoadConfig = %+v, want %+v", cfg, want)
 	}

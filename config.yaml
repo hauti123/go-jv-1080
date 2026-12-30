@@ -3,15 +3,16 @@
 # midi configures the MIDI interface used to talk to the JV-1080.
 # out/in are the MIDI output/input port names; when a name is empty,
 # the respective port number (outnum/innum) is used instead.
-# synthdevid is the synth's device ID in hex ("10" = unit 17, the
-# factory default). The command-line flags (-out, -in, -outnum, -innum,
-# -synthdevid) override the values from this section.
+# synthdevid is the synth's device ID, given as a decimal number or a
+# hex number with 0x prefix ("0x10" = unit 17, the factory default).
+# The command-line flags (-out, -in, -outnum, -innum, -synthdevid)
+# override the values from this section.
 midi:
   out: JV1080        # MIDI output port name
   in: JV1080         # MIDI input port name
   outnum: 0          # MIDI output port number (used when out is empty)
   innum: 0           # MIDI input port number (used when in is empty)
-  synthdevid: "10"   # synth device ID in hex ("10" = unit 17)
+  synthdevid: "0x10" # synth device ID, decimal or 0x hex ("0x10" = unit 17)
 #
 # expansion maps each expansion slot (XP-A .. XP-D) of the JV-1080 to the
 # installed SR-JV80 board. Slots without an entry are treated as empty and
