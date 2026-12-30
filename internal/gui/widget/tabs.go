@@ -2,6 +2,7 @@ package widget
 
 import (
 	"image"
+	"image/color"
 
 	"gioui.org/io/event"
 	"gioui.org/io/pointer"
@@ -18,6 +19,10 @@ import (
 type Tabs struct {
 	Labels   []string
 	Selected int
+
+	// Dimmed optionally marks tabs whose labels use the dark, unlit LED
+	// color. It is indexed like Labels; missing entries are not dimmed.
+	Dimmed []bool
 
 	tags []tabTag
 
@@ -113,7 +118,15 @@ func (t *Tabs) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 		lbl := t.Labels[i]
 		cell := fitCell(gtx, lbl, tw-10)
 		lsz := PixelTextSize(lbl, cell)
-		Offset(gtx, x+(tw-lsz.X)/2, (h-lsz.Y)/2, func() { DrawPixelText(gtx, lbl, cell) })
+		dimmed := i < len(t.Dimmed) && t.Dimmed[i]
+		Offset(gtx, x+(tw-lsz.X)/2, (h-lsz.Y)/2, func() {
+			if dimmed {
+				// Keep the glyph shape readable against the tab background.
+				DrawPixelTextColor(gtx, lbl, cell, rgb(ledDim), color.NRGBA{})
+			} else {
+				DrawPixelText(gtx, lbl, cell)
+			}
+		})
 	}
 	fillRect(gtx, 0, float32(h-1), float32(w), 1, th.PanelEdge)
 	return layout.Dimensions{Size: image.Pt(w, h)}
