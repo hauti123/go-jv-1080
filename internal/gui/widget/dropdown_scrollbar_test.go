@@ -2,6 +2,7 @@ package widget
 
 import (
 	"image"
+	"math"
 	"testing"
 	"time"
 
@@ -42,13 +43,24 @@ func TestDropdownScrollbarMouseDrag(t *testing.T) {
 		t.Fatal("dropdown closed while registering the open overlay")
 	}
 	before := d.list.Position
+	if d.list.bar.handleLength != scrollbarHandleMinDp {
+		t.Fatalf("dropdown handle length = %v, want minimum %d", d.list.bar.handleLength, scrollbarHandleMinDp)
+	}
 	x := float32(260 - ScrollbarWidthDp/2)
 	top := float32(ddButtonDp + titleDp)
 	tm := time.Second
-	r.Queue(pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: f32.Pt(x, top+5), PointerID: 1, Time: tm})
+	// Grab the lower half of the minimum-size handle, below the raw
+	// viewport fraction, and verify that a small move tracks immediately.
+	r.Queue(pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: f32.Pt(x, top+24), PointerID: 1, Time: tm})
 	frame()
-	r.Queue(pointer.Event{Kind: pointer.Move, Buttons: pointer.ButtonPrimary, Position: f32.Pt(x, top+8), PointerID: 1, Time: tm + time.Millisecond})
+	if d.list.Position.First != before.First || d.list.Position.Offset != before.Offset {
+		t.Fatalf("pressing dropdown handle jumped the list: before=%+v after=%+v", before, d.list.Position)
+	}
+	r.Queue(pointer.Event{Kind: pointer.Move, Buttons: pointer.ButtonPrimary, Position: f32.Pt(x, top+34), PointerID: 1, Time: tm + time.Millisecond})
 	frame()
+	if math.Abs(float64(d.list.bar.handleStart-10)) > 1.5 {
+		t.Errorf("dropdown handle start after 10 px drag = %v, want about 10", d.list.bar.handleStart)
+	}
 	r.Queue(pointer.Event{Kind: pointer.Move, Buttons: pointer.ButtonPrimary, Position: f32.Pt(x, top+80), PointerID: 1, Time: tm + 2*time.Millisecond})
 	frame()
 	r.Queue(pointer.Event{Kind: pointer.Release, Position: f32.Pt(x, top+80), PointerID: 1, Time: tm + 3*time.Millisecond})
@@ -57,10 +69,20 @@ func TestDropdownScrollbarMouseDrag(t *testing.T) {
 	if d.list.Position.First == before.First && d.list.Position.Offset == before.Offset {
 		t.Error("dropdown scrollbar drag did not move the list position")
 	}
+
+	// Wheel over the overlay's track must scroll the list without closing
+	// the dropdown or changing its selection.
+	beforeWheel := d.list.Position
+	r.Queue(pointer.Event{Kind: pointer.Scroll, Scroll: f32.Pt(0, -120), Position: f32.Pt(x, top+10), PointerID: 1, Time: tm + 4*time.Millisecond})
+	frame()
+	frame()
+	if d.list.Position.First == beforeWheel.First && d.list.Position.Offset == beforeWheel.Offset {
+		t.Error("wheel over dropdown scrollbar did not move the list position")
+	}
 	if !d.open {
-		t.Error("dropdown scrollbar drag closed the dropdown")
+		t.Error("dropdown scrollbar input closed the dropdown")
 	}
 	if d.Value() != 0 || changes != 0 {
-		t.Errorf("dropdown scrollbar drag changed selection: value=%d OnChange calls=%d, want 0/0", d.Value(), changes)
+		t.Errorf("dropdown scrollbar input changed selection: value=%d OnChange calls=%d, want 0/0", d.Value(), changes)
 	}
 }

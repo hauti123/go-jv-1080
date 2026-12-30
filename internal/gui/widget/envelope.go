@@ -143,14 +143,24 @@ func (g envGeom) px(p f32.Point) f32.Point {
 	return f32.Pt(g.padX+p.X*g.iw, g.padT+(1-p.Y)*g.ih)
 }
 
-// envGeomOf computes the pixel geometry from the current constraints.
-func envGeomOf(gtx layout.Context) envGeom {
-	w := gtx.Constraints.Max.X
-	h := gtx.Dp(envDp)
+// Measure returns the envelope dimensions without drawing or handling input.
+func (e *Envelope) Measure(gtx layout.Context) image.Point {
+	w, _, total := envDimensions(gtx)
+	return image.Pt(w, total)
+}
+
+func envDimensions(gtx layout.Context) (w, h, total int) {
+	w = gtx.Constraints.Max.X
+	h = gtx.Dp(envDp)
 	if w < gtx.Dp(120) {
 		w = gtx.Dp(120)
 	}
-	total := h + gtx.Dp(10) // title row below the screen
+	return w, h, h + gtx.Dp(10)
+}
+
+// envGeomOf computes the pixel geometry from the current constraints.
+func envGeomOf(gtx layout.Context) envGeom {
+	w, h, total := envDimensions(gtx)
 
 	// Everything below (drawing and pointer events) is in physical pixels.
 	// pxPerDp > 1 on HiDPI means 1 logical dp is several physical px; pointer

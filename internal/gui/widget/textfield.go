@@ -69,14 +69,24 @@ func (t *TextField) Set(s string) {
 	t.last = t.editor.Text()
 }
 
-// Layout lays out the text field and handles its input.
-func (t *TextField) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
-	w := gtx.Dp(fieldWidthDp)
+// Measure returns the text field dimensions without drawing or handling input.
+func (t *TextField) Measure(gtx layout.Context) image.Point {
+	w, total := t.dimensions(gtx)
+	return image.Pt(w, total)
+}
+
+func (t *TextField) dimensions(gtx layout.Context) (w, total int) {
+	w = gtx.Dp(fieldWidthDp)
 	if max := gtx.Constraints.Max.X; w > max && max > 0 {
 		w = max
 	}
+	return w, gtx.Dp(fieldHeightDp) + gtx.Dp(titleDp)
+}
+
+// Layout lays out the text field and handles its input.
+func (t *TextField) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
+	w, total := t.dimensions(gtx)
 	h := gtx.Dp(fieldHeightDp)
-	total := h + gtx.Dp(titleDp)
 	gtx.Constraints = layout.Exact(image.Pt(w, total))
 
 	// drain editor events first so changes are detected before the

@@ -196,10 +196,15 @@ func (d *Dropdown) moveHover(delta int) {
 	d.hoverMoved = true
 }
 
-// Layout lays out the dropdown box (and the open list below it) and
-// handles its input.
-func (d *Dropdown) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
-	w := gtx.Dp(ddWidthDp)
+// Measure returns the closed dropdown dimensions without drawing, handling
+// input, or laying out an open overlay.
+func (d *Dropdown) Measure(gtx layout.Context) image.Point {
+	w, total := d.dimensions(gtx)
+	return image.Pt(w, total)
+}
+
+func (d *Dropdown) dimensions(gtx layout.Context) (w, boxTotal int) {
+	w = gtx.Dp(ddWidthDp)
 	if d.hasPics() {
 		w = gtx.Dp(ddWidthPicDp)
 	}
@@ -209,8 +214,14 @@ func (d *Dropdown) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	if max := gtx.Constraints.Max.X; w > max && max > 0 {
 		w = max
 	}
+	return w, d.buttonH(gtx) + gtx.Dp(titleDp)
+}
+
+// Layout lays out the dropdown box (and the open list below it) and
+// handles its input.
+func (d *Dropdown) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
+	w, boxTotal := d.dimensions(gtx)
 	bh := d.buttonH(gtx)
-	boxTotal := bh + gtx.Dp(titleDp) // box + title row
 
 	// key tag: an event.Op reference (it shares the box's hit area,
 	// registered before the button tag so the button stays on top for

@@ -187,6 +187,24 @@ const titleDp = 10
 // between the scale-end ticks.
 const unitCellDp = 1.0
 
+// MeasureSize returns the knob dimensions without drawing or handling input.
+// A sizeDp of zero selects the default KnobDp.
+func (k *Knob) MeasureSize(gtx layout.Context, sizeDp int) image.Point {
+	size, total := knobDimensions(gtx, sizeDp)
+	return image.Pt(size, total)
+}
+
+func knobDimensions(gtx layout.Context, sizeDp int) (size, total int) {
+	size = gtx.Dp(knobDp)
+	if sizeDp > 0 {
+		size = gtx.Dp(unit.Dp(sizeDp))
+	}
+	if max := gtx.Constraints.Max.X; size > max && max > 0 {
+		size = max
+	}
+	return size, size + gtx.Dp(titleDp)
+}
+
 // Layout lays out the knob and handles its input.
 func (k *Knob) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	return k.LayoutSize(gtx, th, 0)
@@ -195,14 +213,7 @@ func (k *Knob) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 // LayoutSize lays out the knob at the given size in dp (0 = the default
 // KnobDp) and handles its input; used to fit several knobs into one row.
 func (k *Knob) LayoutSize(gtx layout.Context, th *Theme, sizeDp int) layout.Dimensions {
-	size := gtx.Dp(knobDp)
-	if sizeDp > 0 {
-		size = gtx.Dp(unit.Dp(sizeDp))
-	}
-	if max := gtx.Constraints.Max.X; size > max && max > 0 {
-		size = max
-	}
-	total := size + gtx.Dp(titleDp)
+	size, total := knobDimensions(gtx, sizeDp)
 	gtx.Constraints = layout.Exact(image.Pt(size, total))
 
 	// declare the knob's tag at its clip area, then drain its events

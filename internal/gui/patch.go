@@ -82,6 +82,21 @@ type patchEditor struct {
 	secTop   []int // content-relative y of each section
 	curBaseY int   // window y of the current section's content top
 	itemTop  map[string]int
+
+	metricsKey        sectionMetricsKey
+	metricsHeights    []int
+	metricsGeneration uint64
+	metricsValid      bool
+}
+
+// sectionMetricsKey identifies the structural inputs of section geometry.
+type sectionMetricsKey struct {
+	tab        int
+	length     int
+	minWidth   int
+	maxWidth   int
+	metric     unit.Metric
+	generation uint64
 }
 
 // hoverTag is the event tag of one item's hover/right-click area.
@@ -265,6 +280,12 @@ func spectrumCurvePoints() []widget.CurvePoint {
 // patch from that expansion slot (EXP-A..D) is loaded.
 func (p *patchEditor) SetExpansionBoards(boards jv1080.ExpansionConfig) {
 	p.expBoards = boards
+	p.invalidateSectionMetrics()
+}
+
+func (p *patchEditor) invalidateSectionMetrics() {
+	p.metricsGeneration++
+	p.metricsValid = false
 }
 
 // newPatchEditor returns the patch edit screen with all widgets created
@@ -899,6 +920,7 @@ func (p *patchEditor) addWaveSel(t int) {
 		p.send(keyGroupID, groupID)
 		opts := jv1080.WaveOptions(group, groupID)
 		w.dd.SetOptions(opts)
+		p.invalidateSectionMetrics()
 		// clamp the wave number into the new group's range
 		if n := w.dd.Value() + 1; n > len(opts) {
 			w.dd.Set(len(opts) - 1)
@@ -950,6 +972,7 @@ func (p *patchEditor) addEFXType() {
 // It also updates the ctrl-target labels of the shared EFX line.
 func (p *patchEditor) applyEFXType(t int) {
 	p.efxType = t
+	p.invalidateSectionMetrics()
 	specs := jv1080.EFXParamSpecs(t)
 	for i := 1; i <= 12; i++ {
 		key := commonKey(fmt.Sprintf("efxprm%d", i))
@@ -1471,21 +1494,40 @@ func (p *patchEditor) layoutDocOverlay(gtx layout.Context, th *widget.Theme) {
 // list.
 func (p *patchEditor) layoutContent(gtx layout.Context, th *widget.Theme) layout.Dimensions {
 	secs := p.content[p.tabs.Selected]
+	tabChanged := false
 	if p.tabs.Selected != p.tabIdx || len(p.secH) != len(secs) {
-		// section heights are cached per tab; reset on tab switch so the
-		// scroll-offset estimate below never uses another tab's heights
+		// Section heights are cached per tab; never reuse another tab's
+		// heights for scroll offsets or overlay positioning.
 		p.tabIdx = p.tabs.Selected
 		p.secH = make([]int, len(secs))
 		p.secTop = make([]int, len(secs))
+		tabChanged = true
 	}
-	// scroll offset in px from the list position and the last known
-	// section heights (heights are stable across frames)
-	scroll := p.list.Position.Offset
-	for j := 0; j < p.list.Position.First && j < len(p.secH); j++ {
-		scroll += p.secH[j]
+	key := sectionMetricsKey{
+		tab:        p.tabs.Selected,
+		length:     len(secs),
+		minWidth:   gtx.Constraints.Min.X,
+		maxWidth:   gtx.Constraints.Max.X,
+		metric:     gtx.Metric,
+		generation: p.metricsGeneration,
 	}
-	p.scrollPx = scroll
-	return p.list.Layout(gtx, th, len(secs), func(gtx layout.Context, i int) layout.Dimensions {
+	if !p.metricsValid || key != p.metricsKey {
+		p.metricsHeights = p.list.MeasureItemHeights(gtx, len(secs), func(mgtx layout.Context, i int) layout.Dimensions {
+			return p.layoutSectionMode(mgtx, th, secs[i], true)
+		})
+		p.metricsKey = key
+		p.metricsValid = true
+	}
+	p.list.SetExactItemHeights(p.metricsHeights)
+	if tabChanged {
+		p.list.ScrollTo(0)
+	}
+	copy(p.secH, p.metricsHeights)
+
+	dims := p.list.Layout(gtx, th, len(secs), func(gtx layout.Context, i int) layout.Dimensions {
+		// Native list input is applied before element layout. Reading the
+		// offset here keeps section and dropdown geometry on the same frame.
+		p.scrollPx = p.list.ScrollOffsetPx(len(secs))
 		base := 0
 		for j := 0; j < i; j++ {
 			base += p.secH[j]
@@ -1496,6 +1538,24 @@ func (p *patchEditor) layoutContent(gtx layout.Context, th *widget.Theme) layout
 		p.secH[i] = d.Size.Y
 		return d
 	})
+
+	layoutScrollPx := p.scrollPx
+	p.scrollPx = p.list.ScrollOffsetPx(len(secs))
+	if layoutScrollPx != p.scrollPx {
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	for i, h := range p.metricsHeights {
+		if p.secH[i] != h {
+			p.metricsValid = false
+			gtx.Execute(op.InvalidateCmd{})
+			break
+		}
+	}
+	if key.generation != p.metricsGeneration {
+		p.metricsValid = false
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	return dims
 }
 
 // layoutSection lays out one section inside a border, with the section
@@ -1503,6 +1563,10 @@ func (p *patchEditor) layoutContent(gtx layout.Context, th *widget.Theme) layout
 // The items are laid out as knob rows (consecutive knobs/toggles packed
 // per row) and full-width rows for the other item kinds.
 func (p *patchEditor) layoutSection(gtx layout.Context, th *widget.Theme, sec section) layout.Dimensions {
+	return p.layoutSectionMode(gtx, th, sec, false)
+}
+
+func (p *patchEditor) layoutSectionMode(gtx layout.Context, th *widget.Theme, sec section, measure bool) layout.Dimensions {
 	// secChild is one line of the section plus the items it contains (for
 	// recording each item's y offset, used by the dropdown overlays)
 	type secChild struct {
@@ -1528,7 +1592,7 @@ func (p *patchEditor) layoutSection(gtx layout.Context, th *widget.Theme, sec se
 				it := it
 				kids[i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return p.layoutItem(gtx, th, it)
+						return p.layoutItemMode(gtx, th, it, measure)
 					})
 				})
 			}
@@ -1550,7 +1614,7 @@ func (p *patchEditor) layoutSection(gtx layout.Context, th *widget.Theme, sec se
 		it := it
 		children = append(children, secChild{items: []item{it}, w: func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return p.layoutItem(gtx, th, it)
+				return p.layoutItemMode(gtx, th, it, measure)
 			})
 		}})
 	}
@@ -1561,13 +1625,15 @@ func (p *patchEditor) layoutSection(gtx layout.Context, th *widget.Theme, sec se
 	dims := layout.Inset{Top: unit.Dp(14), Left: unit.Dp(6), Right: unit.Dp(6), Bottom: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		y := 0
 		for _, ch := range children {
-			// item y within the window: section base + gap above the
-			// border (8 dp) + top inset (14 dp) + row offset
-			itemY := p.curBaseY + gtx.Dp(unit.Dp(8)) + gtx.Dp(unit.Dp(14)) + y
-			for _, it := range ch.items {
-				p.itemTop[it.key] = itemY
-				for _, k := range it.keys {
-					p.itemTop[k] = itemY
+			if !measure {
+				// item y within the window: section base + gap above the
+				// border (8 dp) + top inset (14 dp) + row offset
+				itemY := p.curBaseY + gtx.Dp(unit.Dp(8)) + gtx.Dp(unit.Dp(14)) + y
+				for _, it := range ch.items {
+					p.itemTop[it.key] = itemY
+					for _, k := range it.keys {
+						p.itemTop[k] = itemY
+					}
 				}
 			}
 			off := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
@@ -1581,17 +1647,19 @@ func (p *patchEditor) layoutSection(gtx layout.Context, th *widget.Theme, sec se
 	// It must sit inside the section (the list clips at its top edge), so
 	// that the straddling title of the first section stays fully visible.
 	gap := gtx.Dp(unit.Dp(8))
-	widget.Offset(gtx, 0, gap, func() {
-		// border around the section, rounded corners
-		widget.StrokeRect(gtx, 0, 0, float32(dims.Size.X), float32(dims.Size.Y), gtx.Dp(unit.Dp(6)), th.Border)
-		// section title embedded in the top border: a background patch
-		// cuts the border line, the LED text sits on it, straddling the edge
-		cell := gtx.Dp(widget.FontCellDp)
-		ts := widget.PixelTextSize(sec.title, cell)
-		tx, ty := 10, -ts.Y/2
-		widget.FillRect(gtx, float32(tx-2), float32(ty-1), float32(ts.X+4), float32(ts.Y+2), th.Background)
-		widget.Offset(gtx, tx, ty, func() { widget.DrawPixelText(gtx, sec.title, cell) })
-	})
+	if !measure {
+		widget.Offset(gtx, 0, gap, func() {
+			// border around the section, rounded corners
+			widget.StrokeRect(gtx, 0, 0, float32(dims.Size.X), float32(dims.Size.Y), gtx.Dp(unit.Dp(6)), th.Border)
+			// section title embedded in the top border: a background patch
+			// cuts the border line, the LED text sits on it, straddling the edge
+			cell := gtx.Dp(widget.FontCellDp)
+			ts := widget.PixelTextSize(sec.title, cell)
+			tx, ty := 10, -ts.Y/2
+			widget.FillRect(gtx, float32(tx-2), float32(ty-1), float32(ts.X+4), float32(ts.Y+2), th.Background)
+			widget.Offset(gtx, tx, ty, func() { widget.DrawPixelText(gtx, sec.title, cell) })
+		})
+	}
 	return layout.Dimensions{Size: image.Pt(dims.Size.X, gap+dims.Size.Y)}
 }
 
@@ -1599,6 +1667,13 @@ func (p *patchEditor) layoutSection(gtx layout.Context, th *widget.Theme, sec se
 // the control starts the 5 s doc-overlay timer, a right-click opens the
 // doc overlay immediately.
 func (p *patchEditor) layoutItem(gtx layout.Context, th *widget.Theme, it item) layout.Dimensions {
+	return p.layoutItemMode(gtx, th, it, false)
+}
+
+func (p *patchEditor) layoutItemMode(gtx layout.Context, th *widget.Theme, it item, measure bool) layout.Dimensions {
+	if measure {
+		return p.layoutItemBodyMode(gtx, th, it, true)
+	}
 	p.now = gtx.Now // knob OnChange callbacks fire inside layoutItemBody and need the frame time
 	// hand the viewport geometry to the dropdown(s) of this item so the
 	// open list can pick its direction and cap its height
@@ -1649,19 +1724,24 @@ func (p *patchEditor) layoutItem(gtx layout.Context, th *widget.Theme, it item) 
 
 // layoutItemBody lays out the widget of a single item.
 func (p *patchEditor) layoutItemBody(gtx layout.Context, th *widget.Theme, it item) layout.Dimensions {
+	return p.layoutItemBodyMode(gtx, th, it, false)
+}
+
+func (p *patchEditor) layoutItemBodyMode(gtx layout.Context, th *widget.Theme, it item, measure bool) layout.Dimensions {
+	lay := itemLayouter{th: th, measure: measure}
 	switch it.kind {
 	case itemKnob:
-		return p.knobs[it.key].Layout(gtx, th)
+		return lay.knob(gtx, p.knobs[it.key], 0)
 	case itemToggle:
-		return p.toggles[it.key].Layout(gtx, th)
+		return lay.toggle(gtx, p.toggles[it.key])
 	case itemDD:
-		return p.dds[it.key].Layout(gtx, th)
+		return lay.dropdown(gtx, p.dds[it.key])
 	case itemSwitch:
-		return p.switches[it.key].Layout(gtx, th)
+		return lay.switchKnob(gtx, p.switches[it.key])
 	case itemText:
-		return p.name.Layout(gtx, th)
+		return lay.textField(gtx, p.name)
 	case itemEnv:
-		return p.envs[it.key].Layout(gtx, th)
+		return lay.envelope(gtx, p.envs[it.key])
 	case itemDDPair:
 		// one line: two dropdowns side by side, each at the nominal box
 		// width (a Flex row would shrink the second one to the remaining
@@ -1674,7 +1754,7 @@ func (p *patchEditor) layoutItemBody(gtx layout.Context, th *widget.Theme, it it
 			off := op.Offset(image.Pt(i*(bw+gap), 0)).Push(gtx.Ops)
 			cgtx := gtx
 			cgtx.Constraints.Max.X = bw
-			d := p.layoutItem(cgtx, th, item{kind: itemDD, key: k})
+			d := p.layoutItemMode(cgtx, th, item{kind: itemDD, key: k}, measure)
 			off.Pop()
 			if d.Size.Y > h {
 				h = d.Size.Y
@@ -1706,7 +1786,7 @@ func (p *patchEditor) layoutItemBody(gtx layout.Context, th *widget.Theme, it it
 						kind = itemDD
 						gtx.Constraints.Max.X = ddW // cap the dropdown box width
 					}
-					return p.layoutItem(gtx, th, item{kind: kind, key: k})
+					return p.layoutItemMode(gtx, th, item{kind: kind, key: k}, measure)
 				})
 			})
 		}
@@ -1718,18 +1798,18 @@ func (p *patchEditor) layoutItemBody(gtx layout.Context, th *widget.Theme, it it
 			k := k
 			kids[i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return p.layoutItem(gtx, th, item{kind: itemSwitch, key: k})
+					return p.layoutItemMode(gtx, th, item{kind: itemSwitch, key: k}, measure)
 				})
 			})
 		}
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceEnd}.Layout(gtx, kids...)
 	case itemEQ:
 		if p.efxType == efxTypeSpectrum {
-			return p.eqSpec.Layout(gtx, th)
+			return lay.curve(gtx, p.eqSpec)
 		}
-		return p.eq.Layout(gtx, th)
+		return lay.curve(gtx, p.eq)
 	case itemEQKnobs:
-		return p.layoutEQKnobs(gtx, th)
+		return p.layoutEQKnobsMode(gtx, th, measure)
 	case itemEFXPrms:
 		// one line with all effect-specific EFXPRM widgets of the
 		// current EFX type (unused PRM slots are skipped; two-valued
@@ -1757,26 +1837,28 @@ func (p *patchEditor) layoutItemBody(gtx layout.Context, th *widget.Theme, it it
 				entries = append(entries, lineEntry{knob: k})
 			}
 		}
-		return p.layoutLine(gtx, th, entries)
+		return p.layoutLineMode(gtx, th, entries, measure)
 	case itemEFXShared:
-		return p.layoutEFXShared(gtx, th)
+		return p.layoutEFXSharedMode(gtx, th, measure)
 	case itemWave:
 		// one line: SWITCH toggle, WAVE GRP dropdown, WAVE dropdown
 		t, _ := strconv.Atoi(strings.TrimPrefix(it.key, "patch/temp/tone/"))
 		w := p.waves[t]
-		w.grp.ViewH, w.grp.TopY = p.viewH, p.itemTop[it.key]
-		w.dd.ViewH, w.dd.TopY = p.viewH, p.itemTop[it.key]
+		if !measure {
+			w.grp.ViewH, w.grp.TopY = p.viewH, p.itemTop[it.key]
+			w.dd.ViewH, w.dd.TopY = p.viewH, p.itemTop[it.key]
+		}
 		sw := p.toggles[toneKey(t, "", "switch")]
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceEnd}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return sw.Layout(gtx, th) }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return lay.toggle(gtx, sw) }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return w.grp.Layout(gtx, th)
+					return lay.dropdown(gtx, w.grp)
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return w.dd.Layout(gtx, th)
+					return lay.dropdown(gtx, w.dd)
 				})
 			}),
 		)
@@ -1821,10 +1903,74 @@ type lineEntry struct {
 	label string
 }
 
+// measuredWidget is implemented by widgets whose closed dimensions are
+// independent of drawing and input state.
+type measuredWidget interface {
+	Measure(layout.Context) image.Point
+	Layout(layout.Context, *widget.Theme) layout.Dimensions
+}
+
+// itemLayouter selects real widget layout or side-effect-free measurement
+// while leaving the surrounding Flex and inset constraints unchanged.
+type itemLayouter struct {
+	th      *widget.Theme
+	measure bool
+}
+
+func (l itemLayouter) widget(gtx layout.Context, w measuredWidget) layout.Dimensions {
+	if l.measure {
+		return layout.Dimensions{Size: w.Measure(gtx)}
+	}
+	return w.Layout(gtx, l.th)
+}
+
+func (l itemLayouter) knob(gtx layout.Context, k *widget.Knob, sizeDp int) layout.Dimensions {
+	if l.measure {
+		return layout.Dimensions{Size: k.MeasureSize(gtx, sizeDp)}
+	}
+	return k.LayoutSize(gtx, l.th, sizeDp)
+}
+
+func (l itemLayouter) toggle(gtx layout.Context, w *widget.Toggle) layout.Dimensions {
+	return l.widget(gtx, w)
+}
+
+func (l itemLayouter) dropdown(gtx layout.Context, w *widget.Dropdown) layout.Dimensions {
+	return l.widget(gtx, w)
+}
+
+func (l itemLayouter) switchKnob(gtx layout.Context, w *widget.SwitchKnob) layout.Dimensions {
+	return l.widget(gtx, w)
+}
+
+func (l itemLayouter) textField(gtx layout.Context, w *widget.TextField) layout.Dimensions {
+	return l.widget(gtx, w)
+}
+
+func (l itemLayouter) envelope(gtx layout.Context, w *widget.Envelope) layout.Dimensions {
+	return l.widget(gtx, w)
+}
+
+func (l itemLayouter) curve(gtx layout.Context, w *widget.Curve) layout.Dimensions {
+	return l.widget(gtx, w)
+}
+
+func (l itemLayouter) label(gtx layout.Context, s string) layout.Dimensions {
+	cell := widget.FitCell(gtx, s, gtx.Dp(unit.Dp(56)))
+	if l.measure {
+		return layout.Dimensions{Size: widget.PixelTextSize(strings.ToUpper(s), cell)}
+	}
+	return widget.DrawPixelText(gtx, s, cell)
+}
+
 // layoutEQKnobs lays out the STEREO-EQ widgets in one line below the curve
 // widget, in band order LOW, P1, P2, HIGH (then LEVEL); two-valued
 // parameters (LOW/HI FREQ) render as 2-way switches.
 func (p *patchEditor) layoutEQKnobs(gtx layout.Context, th *widget.Theme) layout.Dimensions {
+	return p.layoutEQKnobsMode(gtx, th, false)
+}
+
+func (p *patchEditor) layoutEQKnobsMode(gtx layout.Context, th *widget.Theme, measure bool) layout.Dimensions {
 	var entries []lineEntry
 	for _, n := range eqPrmOrder {
 		key := commonKey(n)
@@ -1844,12 +1990,17 @@ func (p *patchEditor) layoutEQKnobs(gtx layout.Context, th *widget.Theme) layout
 			entries = append(entries, lineEntry{knob: k})
 		}
 	}
-	return p.layoutLine(gtx, th, entries)
+	return p.layoutLineMode(gtx, th, entries, measure)
 }
 
 // layoutLine lays out the given entries in one line, shrinking the
 // knob/switch cells so the whole line fits the available width.
 func (p *patchEditor) layoutLine(gtx layout.Context, th *widget.Theme, entries []lineEntry) layout.Dimensions {
+	return p.layoutLineMode(gtx, th, entries, false)
+}
+
+func (p *patchEditor) layoutLineMode(gtx layout.Context, th *widget.Theme, entries []lineEntry, measure bool) layout.Dimensions {
+	lay := itemLayouter{th: th, measure: measure}
 	const gapDp = 12
 	n := len(entries)
 	if n == 0 {
@@ -1888,19 +2039,18 @@ func (p *patchEditor) layoutLine(gtx layout.Context, th *widget.Theme, entries [
 			return layout.Inset{Right: unit.Dp(gapDp)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				switch {
 				case e.knob != nil:
-					return e.knob.LayoutSize(gtx, th, int(sizeDp))
+					return lay.knob(gtx, e.knob, int(sizeDp))
 				case e.sw != nil || e.sk != nil:
 					cgtx := gtx
 					cgtx.Constraints.Max.X = gtx.Dp(unit.Dp(int(sizeDp)))
 					if e.sw != nil {
-						return e.sw.Layout(cgtx, th)
+						return lay.toggle(cgtx, e.sw)
 					}
-					return e.sk.Layout(cgtx, th)
+					return lay.switchKnob(cgtx, e.sk)
 				case e.dd != nil:
-					return e.dd.Layout(gtx, th)
+					return lay.dropdown(gtx, e.dd)
 				default:
-					cell := widget.FitCell(gtx, e.label, gtx.Dp(unit.Dp(56)))
-					return widget.DrawPixelText(gtx, e.label, cell)
+					return lay.label(gtx, e.label)
 				}
 			})
 		})
@@ -1918,6 +2068,10 @@ func (p *patchEditor) layoutLine(gtx layout.Context, th *widget.Theme, entries [
 // where <param1>/<param2> name the effect parameters that EFX Control
 // Source 1/2 steer for the current EFX type (p.ctrl1Label/p.ctrl2Label).
 func (p *patchEditor) layoutEFXShared(gtx layout.Context, th *widget.Theme) layout.Dimensions {
+	return p.layoutEFXSharedMode(gtx, th, false)
+}
+
+func (p *patchEditor) layoutEFXSharedMode(gtx layout.Context, th *widget.Theme, measure bool) layout.Dimensions {
 	var entries []lineEntry
 	for _, n := range efxSharedNames {
 		key := commonKey(n)
@@ -1936,14 +2090,16 @@ func (p *patchEditor) layoutEFXShared(gtx layout.Context, th *widget.Theme) layo
 			}
 		}
 	}
-	// hand the viewport geometry to the CTRL SRC dropdowns so their open
-	// lists pick a direction and cap their height
-	for _, e := range entries {
-		if e.dd != nil {
-			e.dd.ViewH, e.dd.TopY = p.viewH, p.itemTop[efxSharedLineKey]
+	if !measure {
+		// hand the viewport geometry to the CTRL SRC dropdowns so their open
+		// lists pick a direction and cap their height
+		for _, e := range entries {
+			if e.dd != nil {
+				e.dd.ViewH, e.dd.TopY = p.viewH, p.itemTop[efxSharedLineKey]
+			}
 		}
 	}
-	return p.layoutLine(gtx, th, entries)
+	return p.layoutLineMode(gtx, th, entries, measure)
 }
 
 // dirty reports whether the user changed the current patch since it was
@@ -2123,6 +2279,7 @@ func (p *patchEditor) applyParam(key string, value any) {
 			}
 			// wave names resolve by board number even without a config
 			w.dd.SetOptions(jv1080.WaveOptions(w.group, w.groupID))
+			p.invalidateSectionMetrics()
 		}
 	}
 }
