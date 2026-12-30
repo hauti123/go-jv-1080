@@ -9,12 +9,16 @@
 //
 // Flags:
 //
-//	-out string   MIDI output port name (default "SERIES 208i MIDI")
-//	-in string    MIDI input port name (default "SERIES 208i MIDI")
-//	-outnum int   MIDI output port number, used when -out is empty (default 0)
-//	-innum int    MIDI input port number, used when -in is empty (default 0)
-//	-devid string device ID in hex (default "10" = unit 17)
+//	-out string   MIDI output port name (default: midi.out in the config file)
+//	-in string    MIDI input port name (default: midi.in in the config file)
+//	-outnum int   MIDI output port number, used when -out is empty (default: midi.outnum)
+//	-innum int    MIDI input port number, used when -in is empty (default: midi.innum)
+//	-synthdevid string  synth device ID in hex (default: midi.synthdevid, "10" = unit 17)
+//	-config string YAML config file with the MIDI interface (default "config.yaml")
 //	-version      print build version (commit and build date/time) and exit
+//
+// The MIDI port and device ID defaults come from the "midi" section of
+// the config file; flags given on the command line override them.
 //
 // Commands (run "jv1080-cli help" for the full list):
 //
@@ -43,11 +47,12 @@ import (
 )
 
 var (
-	outName  = flag.String("out", "SERIES 208i MIDI", "MIDI output port name")
-	inName   = flag.String("in", "SERIES 208i MIDI", "MIDI input port name")
-	outNum   = flag.Int("outnum", 0, "MIDI output port number (used when -out is empty)")
-	inNum    = flag.Int("innum", 0, "MIDI input port number (used when -in is empty)")
-	deviceID = flag.String("devid", "10", "device ID in hex")
+	outName  = flag.String("out", "", "MIDI output port name (default: from config.yaml)")
+	inName   = flag.String("in", "", "MIDI input port name (default: from config.yaml)")
+	outNum   = flag.Int("outnum", 0, "MIDI output port number (used when -out is empty; default: from config.yaml)")
+	inNum    = flag.Int("innum", 0, "MIDI input port number (used when -in is empty; default: from config.yaml)")
+	deviceID = flag.String("synthdevid", "", "synth device ID in hex (default: from config.yaml)")
+	cfgFile  = flag.String("config", "config.yaml", "YAML config file with the MIDI interface")
 	showVer  = flag.Bool("version", false, "print build version (commit and build date/time) and exit")
 )
 
@@ -72,6 +77,29 @@ func main() {
 		fmt.Println(version.String())
 		return
 	}
+	// MIDI interface defaults come from the "midi" section of the config
+	// file; flags given on the command line override them.
+	mcfg, err := midi.LoadConfig(*cfgFile)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "jv1080-cli: cannot load config %s (%v); using flag values only\n", *cfgFile, err)
+	}
+	set := map[string]bool{}
+	flag.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if !set["out"] {
+		*outName = mcfg.Out
+	}
+	if !set["in"] {
+		*inName = mcfg.In
+	}
+	if !set["outnum"] {
+		*outNum = mcfg.OutNum
+	}
+	if !set["innum"] {
+		*inNum = mcfg.InNum
+	}
+	if !set["synthdevid"] {
+		*deviceID = mcfg.SynthDevID
+	}
 	dev, err := midi.OpenDevice(*outName, *inName, *outNum, *inNum)
 	if err != nil {
 		fatal("cannot open MIDI device: %v", err)
@@ -88,9 +116,12 @@ func main() {
 		fmt.Printf("%s: [%s]\n", direction, message.Hex(msg))
 	})
 
+	if *deviceID == "" {
+		fatal("no synth device ID configured (set -synthdevid or midi.synthdevid in %s)", *cfgFile)
+	}
 	id, err := strconv.ParseUint(*deviceID, 16, 8)
 	if err != nil {
-		fatal("invalid device ID %q: %v", *deviceID, err)
+		fatal("invalid synth device ID %q: %v", *deviceID, err)
 	}
 	client := jv1080.NewClient(dev, uint8(id))
 
@@ -228,12 +259,13 @@ const helpText = `jv1080-cli — control a Roland JV-1080 over MIDI
 Usage: jv1080-cli [flags] <command> [args]
 
 Flags:
-  -out string    MIDI output port name (default "SERIES 208i MIDI")
-  -in string     MIDI input port name (default "SERIES 208i MIDI")
-  -outnum int    MIDI output port number, used when -out is empty (default 0)
-  -innum int     MIDI input port number, used when -in is empty (default 0)
-  -devid string  device ID in hex (default "10" = unit 17)
-  -version       print build version (commit and build date/time) and exit
+  -out string         MIDI output port name (default: midi.out in config.yaml)
+  -in string          MIDI input port name (default: midi.in in config.yaml)
+  -outnum int         MIDI output port number, used when -out is empty (default: midi.outnum)
+  -innum int          MIDI input port number, used when -in is empty (default: midi.innum)
+  -synthdevid string  synth device ID in hex (default: midi.synthdevid, "10" = unit 17)
+  -config string      YAML config file with the MIDI interface (default "config.yaml")
+  -version            print build version (commit and build date/time) and exit
 
 Commands:
   version
