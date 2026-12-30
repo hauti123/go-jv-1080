@@ -67,15 +67,17 @@ func (t *Toggle) set(on bool) {
 	}
 }
 
+// Measure returns the switch dimensions without drawing or handling input.
+func (t *Toggle) Measure(gtx layout.Context) image.Point {
+	size, total := knobDimensions(gtx, 0)
+	return image.Pt(size, total)
+}
+
 // Layout lays out the switch and handles its input. Events are drained
 // before drawing so the whole widget renders with the final state of
 // the frame.
 func (t *Toggle) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
-	size := gtx.Dp(knobDp)
-	if max := gtx.Constraints.Max.X; size > max && max > 0 {
-		size = max
-	}
-	total := size + gtx.Dp(titleDp)
+	size, total := knobDimensions(gtx, 0)
 	gtx.Constraints = layout.Exact(image.Pt(size, total))
 
 	cs := clip.Rect{Max: image.Pt(size, total)}.Push(gtx.Ops)

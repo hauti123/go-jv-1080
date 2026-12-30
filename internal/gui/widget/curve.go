@@ -472,15 +472,26 @@ func (g curveGeom) px(nx, ny float64) f32.Point {
 	return f32.Pt(g.padX+float32(nx)*g.iw, g.padT+(1-float32(ny))*g.ih)
 }
 
-// curveGeomOf computes the pixel geometry from the current constraints.
-func curveGeomOf(gtx layout.Context, zeroN float64) curveGeom {
-	w := gtx.Constraints.Max.X
-	h := gtx.Dp(curveDp)
+// Measure returns the curve dimensions without drawing or handling input.
+func (c *Curve) Measure(gtx layout.Context) image.Point {
+	w, _, total := curveDimensions(gtx)
+	return image.Pt(w, total)
+}
+
+func curveDimensions(gtx layout.Context) (w, h, total int) {
+	w = gtx.Constraints.Max.X
+	h = gtx.Dp(curveDp)
 	if w < gtx.Dp(120) {
 		w = gtx.Dp(120)
 	}
+	return w, h, h + gtx.Dp(10)
+}
+
+// curveGeomOf computes the pixel geometry from the current constraints.
+func curveGeomOf(gtx layout.Context, zeroN float64) curveGeom {
+	w, h, total := curveDimensions(gtx)
 	g := curveGeom{
-		w: w, h: h, total: h + gtx.Dp(10),
+		w: w, h: h, total: total,
 		padX: float32(gtx.Dp(8)),
 		padT: float32(gtx.Dp(8)),
 		padB: float32(gtx.Dp(14)),

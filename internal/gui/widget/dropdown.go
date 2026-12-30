@@ -51,11 +51,11 @@ type Dropdown struct {
 	openLH     int  // list height chosen when the list was opened
 	hover      int  // selection bar index while the list is open
 	hoverMoved bool // hover changed since the last frame (bar needs to be kept visible)
-	list  layout.List
-	tags  []ddTag // tags[0] = button, tags[i+1] = option i
-	scrim ddTag  // full-area hit area while open: a press outside the list closes it
-	keyTag ddTag // keyboard focus tag while open (arrow keys / Return / Escape)
-	focused bool // keyTag currently holds the keyboard focus
+	list       ScrollList
+	tags       []ddTag // tags[0] = button, tags[i+1] = option i
+	scrim      ddTag   // full-area hit area while open: a press outside the list closes it
+	keyTag     ddTag   // keyboard focus tag while open (arrow keys / Return / Escape)
+	focused    bool    // keyTag currently holds the keyboard focus
 
 	// ViewH is the height in px of the area the open list overlay must fit
 	// into (the window), and TopY is the y position of the box top in the
@@ -94,7 +94,7 @@ const DropdownPicWidthDp = ddWidthPicDp
 // NewDropdown returns a dropdown with the given title, device parameter
 // key and options, initially closed with the first entry selected.
 func NewDropdown(title, key string, options []string) *Dropdown {
-	d := &Dropdown{Title: title, Key: key, list: layout.List{Axis: layout.Vertical}}
+	d := &Dropdown{Title: title, Key: key, list: NewScrollList(layout.Vertical)}
 	d.SetOptions(options)
 	return d
 }
@@ -199,10 +199,15 @@ func (d *Dropdown) moveHover(delta int) {
 	d.hoverMoved = true
 }
 
-// Layout lays out the dropdown box (and the open list below it) and
-// handles its input.
-func (d *Dropdown) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
-	w := gtx.Dp(ddWidthDp)
+// Measure returns the closed dropdown dimensions without drawing, handling
+// input, or laying out an open overlay.
+func (d *Dropdown) Measure(gtx layout.Context) image.Point {
+	w, total := d.dimensions(gtx)
+	return image.Pt(w, total)
+}
+
+func (d *Dropdown) dimensions(gtx layout.Context) (w, boxTotal int) {
+	w = gtx.Dp(ddWidthDp)
 	if d.hasPics() {
 		w = gtx.Dp(ddWidthPicDp)
 	}
@@ -212,8 +217,14 @@ func (d *Dropdown) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	if max := gtx.Constraints.Max.X; w > max && max > 0 {
 		w = max
 	}
+	return w, d.buttonH(gtx) + gtx.Dp(titleDp)
+}
+
+// Layout lays out the dropdown box (and the open list below it) and
+// handles its input.
+func (d *Dropdown) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
+	w, boxTotal := d.dimensions(gtx)
 	bh := d.buttonH(gtx)
-	boxTotal := bh + gtx.Dp(titleDp) // box + title row
 
 	// key tag: an event.Op reference (it shares the box's hit area,
 	// registered before the button tag so the button stays on top for
@@ -379,9 +390,15 @@ func (d *Dropdown) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 			cs := clip.Rect{Max: image.Pt(w, lh)}.Push(gtx.Ops)
 			child := gtx
 			child.Constraints.Min = image.Point{}
+			child.Constraints.Max.X = w
 			child.Constraints.Max.Y = lh
-			d.list.Layout(child, len(d.Options), func(gtx layout.Context, i int) layout.Dimensions {
-				return d.layoutRow(gtx, th, w, i)
+			listW := max(0, w-gtx.Dp(ScrollbarWidthDp))
+			d.list.Layout(child, th, len(d.Options), func(gtx layout.Context, i int) layout.Dimensions {
+				rowW := gtx.Constraints.Max.X
+				if rowW <= 0 || rowW > listW {
+					rowW = listW
+				}
+				return d.layoutRow(gtx, th, rowW, i)
 			})
 			cs.Pop()
 		})
