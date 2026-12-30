@@ -87,21 +87,21 @@ func toneSwitchKey(t int) string {
 	return fmt.Sprintf("patch/temp/tone/%d/switch", t)
 }
 
-// mixer geometry in dp, 3x the compact size so the faders are big enough
+// mixer geometry in dp, 2x the compact size so the faders are big enough
 // to grab and drag with the mouse; the header row grows to the mixer's
 // height and the player bar stays top-aligned next to it
 const (
-	mixerPadDp          = 9
-	mixerStripDp        = 138
-	mixerGapDp          = 6
-	mixerLabelDp        = 27
-	mixerFaderWDp       = 48
-	mixerFaderHDp       = 84
-	mixerMasterFaderHDp = 132
-	mixerPanWDp         = mixerStripDp - 12
-	mixerPanHDp         = 27
-	mixerBtnDp          = 42
-	mixerHeightDp       = 3 * (barRow1Dp + barRow2Dp + barRow3Dp)
+	mixerPadDp          = 6
+	mixerStripDp        = 92
+	mixerGapDp          = 4
+	mixerLabelDp        = 18
+	mixerFaderWDp       = 32
+	mixerFaderHDp       = 56
+	mixerMasterFaderHDp = 88
+	mixerPanWDp         = mixerStripDp - 8
+	mixerPanHDp         = 18
+	mixerBtnDp          = 28
+	mixerHeightDp       = 2 * (barRow1Dp + barRow2Dp + barRow3Dp)
 	mixerWidthDp        = 2*mixerPadDp + 5*mixerStripDp + 4*mixerGapDp
 )
 
@@ -272,30 +272,33 @@ func (m *mixer) Layout(gtx layout.Context, th *widget.Theme) layout.Dimensions {
 func (m *mixer) layoutTone(gtx layout.Context, th *widget.Theme, i, x, stripW int) {
 	pad := gtx.Dp(unit.Dp(mixerPadDp))
 	labelH := gtx.Dp(unit.Dp(mixerLabelDp))
-	cell := gtx.Dp(unit.Dp(widget.FontCellDp * 2))
 	label := fmt.Sprintf("T%d", i+1)
+	cell := gtx.Dp(unit.Dp(widget.FontCellDp * 2))
+	if c := widget.FitCell(gtx, label, stripW-8); c < cell {
+		cell = c
+	}
 	ls := widget.PixelTextSize(label, cell)
 	widget.Offset(gtx, x+(stripW-ls.X)/2, pad, func() { widget.DrawPixelText(gtx, label, cell) })
 	// vertical level fader
 	fw := gtx.Dp(unit.Dp(mixerFaderWDp))
 	fh := gtx.Dp(unit.Dp(mixerFaderHDp))
-	fy := pad + labelH + gtx.Dp(unit.Dp(3))
+	fy := pad + labelH + gtx.Dp(unit.Dp(2))
 	widget.Offset(gtx, x+(stripW-fw)/2, fy, func() {
 		m.tones[i].level.Layout(gtx, th, mixerFaderWDp, mixerFaderHDp)
 	})
 	// small horizontal pan fader
 	ph := gtx.Dp(unit.Dp(mixerPanHDp))
-	py := fy + fh + gtx.Dp(unit.Dp(6))
-	widget.Offset(gtx, x+gtx.Dp(unit.Dp(6)), py, func() {
+	py := fy + fh + gtx.Dp(unit.Dp(4))
+	widget.Offset(gtx, x+gtx.Dp(unit.Dp(4)), py, func() {
 		m.tones[i].pan.Layout(gtx, th, mixerPanWDp, mixerPanHDp)
 	})
 	// M and S buttons along the bottom
 	bs := gtx.Dp(unit.Dp(mixerBtnDp))
-	by := py + ph + gtx.Dp(unit.Dp(6))
-	bw := 2*bs + gtx.Dp(unit.Dp(6))
+	by := py + ph + gtx.Dp(unit.Dp(4))
+	bw := 2*bs + gtx.Dp(unit.Dp(4))
 	bx := x + (stripW-bw)/2
 	widget.Offset(gtx, bx, by, func() { m.tones[i].mute.layout(gtx, th, mixerBtnDp) })
-	widget.Offset(gtx, bx+bs+gtx.Dp(unit.Dp(6)), by, func() { m.tones[i].solo.layout(gtx, th, mixerBtnDp) })
+	widget.Offset(gtx, bx+bs+gtx.Dp(unit.Dp(4)), by, func() { m.tones[i].solo.layout(gtx, th, mixerBtnDp) })
 }
 
 // layoutMaster draws the master strip at block-local x: label MSTR,
@@ -304,7 +307,7 @@ func (m *mixer) layoutMaster(gtx layout.Context, th *widget.Theme, x, stripW int
 	pad := gtx.Dp(unit.Dp(mixerPadDp))
 	labelH := gtx.Dp(unit.Dp(mixerLabelDp))
 	cell := gtx.Dp(unit.Dp(widget.FontCellDp * 2))
-	if c := widget.FitCell(gtx, "MSTR", stripW-12); c < cell {
+	if c := widget.FitCell(gtx, "MSTR", stripW-8); c < cell {
 		cell = c
 	}
 	ls := widget.PixelTextSize("MSTR", cell)
@@ -312,13 +315,13 @@ func (m *mixer) layoutMaster(gtx layout.Context, th *widget.Theme, x, stripW int
 	// vertical level fader
 	fw := gtx.Dp(unit.Dp(mixerFaderWDp))
 	fh := gtx.Dp(unit.Dp(mixerMasterFaderHDp))
-	fy := pad + labelH + gtx.Dp(unit.Dp(3))
+	fy := pad + labelH + gtx.Dp(unit.Dp(2))
 	widget.Offset(gtx, x+(stripW-fw)/2, fy, func() {
 		m.masterLevel.Layout(gtx, th, mixerFaderWDp, mixerMasterFaderHDp)
 	})
 	// horizontal pan fader
-	py := fy + fh + gtx.Dp(unit.Dp(6))
-	widget.Offset(gtx, x+gtx.Dp(unit.Dp(6)), py, func() {
+	py := fy + fh + gtx.Dp(unit.Dp(4))
+	widget.Offset(gtx, x+gtx.Dp(unit.Dp(4)), py, func() {
 		m.masterPan.Layout(gtx, th, mixerPanWDp, mixerPanHDp)
 	})
 }
@@ -342,14 +345,14 @@ func (b *mixerButton) layout(gtx layout.Context, th *widget.Theme, sizeDp int) l
 		}
 	}
 	widget.FillRect(gtx, 0, 0, float32(s), float32(s), th.PanelEdge)
-	widget.FillRect(gtx, 3, 3, float32(s)-6, float32(s)-6, th.PanelBot)
+	widget.FillRect(gtx, 2, 2, float32(s)-4, float32(s)-4, th.PanelBot)
 	litCol := th.Sub
 	if b.lit {
 		litCol = th.Lit
-		widget.StrokeRect(gtx, 6, 6, float32(s)-12, float32(s)-12, 4, th.Lit)
+		widget.StrokeRect(gtx, 4, 4, float32(s)-8, float32(s)-8, 3, th.Lit)
 	}
 	cell := gtx.Dp(unit.Dp(widget.FontCellDp * 2))
-	if c := widget.FitCell(gtx, b.label, s-18); c < cell {
+	if c := widget.FitCell(gtx, b.label, s-12); c < cell {
 		cell = c
 	}
 	sz := widget.PixelTextSize(b.label, cell)

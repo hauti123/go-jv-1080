@@ -294,8 +294,11 @@ func (f *Fader) draw(gtx layout.Context, th *Theme, w, h int) {
 		if cy < bot {
 			fillRect(gtx, cx-gw/2, cy, gw, bot-cy, th.Lit)
 		}
-		// cap: metal with a marker line, sized relative to the fader
-		cw := float32(w) - 4
+		// cap: metal with a marker line, about a third of the fader width
+		cw := float32(w) / 3
+		if cw < 7 {
+			cw = 7
+		}
 		ch := float32(h) / 10
 		if ch < 7 {
 			ch = 7
