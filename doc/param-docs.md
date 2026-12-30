@@ -1541,9 +1541,10 @@ pan (stereo position).
 # patch/temp/tone/1/pitch
 
 The Pitch Envelope of the Tone: a four-stage (T1-T4 time, L1-L4 level) envelope
-that modulates the pitch over the duration of a note. The envelope graph shows the
-four stages; T1-T4 set the time of each stage and L1-L4 the level reached at the
-end of each stage.
+that modulates the pitch over the duration of a note. The envelope graph starts at
+level 0 (KEY ON marker), reaches L1/L2/L3 over T1/T2/T3, holds L3 while the key is
+held (the fixed sustain segment up to the KEY OFF marker) and runs the T4 release
+to L4 after key off.
 
 # patch/temp/tone/1/pitch/coarse
 
@@ -1663,8 +1664,9 @@ positive and lower than the reference pitch when negative.
 
 The TVF (Time Variant Filter) Envelope of the Tone: a four-stage (T1-T4 time,
 L1-L4 level) envelope that modulates the filter cutoff over the duration of a
-note. The envelope graph shows the four stages; T1-T4 set the time of each stage
-and L1-L4 the level reached at the end of each stage.
+note. The envelope graph starts at level 0 (KEY ON marker), reaches L1/L2/L3 over
+T1/T2/T3, holds L3 while the key is held (the fixed sustain segment up to the
+KEY OFF marker) and runs the T4 release to L4 after key off.
 
 # patch/temp/tone/1/tvf/filtertype
 
@@ -1817,6 +1819,14 @@ Frequency) at each point. The change is higher than the reference cutoff frequen
 when this value is positive and lower than the reference cutoff frequency when
 negative.
 ---
+
+# patch/temp/tone/1/tva
+
+The TVA (Time Variant Amplifier) Envelope of the Tone: a four-stage (T1-T4 time,
+L1-L3 level) envelope that modulates the volume over the duration of a note. The
+envelope graph starts at level 0 (KEY ON marker), reaches L1/L2/L3 over T1/T2/T3,
+holds L3 while the key is held (the fixed sustain segment up to the KEY OFF
+marker) and returns to 0 over T4 after key off — the TVA has no L4 parameter.
 
 # patch/temp/tone/1/tva/level
 
