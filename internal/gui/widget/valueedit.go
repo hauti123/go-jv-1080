@@ -6,9 +6,13 @@ import (
 	"strconv"
 	"strings"
 
+	"gioui.org/f32"
 	"gioui.org/font/gofont"
+	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
 	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
@@ -19,6 +23,40 @@ import (
 // press+release still counts as a click instead of a drag (issue #46:
 // click to enter value).
 const clickSlopPx = 4
+
+// valueEditTextSize is the text size of the inline editor; the box
+// width is measured with the same size so they cannot drift apart.
+const valueEditTextSize = unit.Sp(11)
+
+// editorBoxHPad is the horizontal space from the box edge to the text
+// area on each side: 1px bezel + 1px padding (see layout).
+const editorBoxHPad = 2
+
+// catchAllPx is the half-size of the deferred outside-click catcher
+// area: large enough to cover any window from any widget position.
+const catchAllPx = 1 << 20
+
+// deferOutsideClickCatcher declares a window-wide hit area for tag,
+// deferred to the end of the frame so it is collected above all other
+// widgets (op.Defer preserves the current transform and resets the clip
+// stack, so the area is not limited by ancestor clips). While the
+// inline editor is open this catches presses anywhere in the window;
+// the owner tells inside presses (handled normally) from outside
+// presses (close the editor, discard the text) by their position in
+// widget-local coordinates.
+func deferOutsideClickCatcher(gtx layout.Context, tag event.Tag) {
+	m := op.Record(gtx.Ops)
+	cs := clip.Rect{Min: image.Pt(-catchAllPx, -catchAllPx), Max: image.Pt(catchAllPx, catchAllPx)}.Push(gtx.Ops)
+	event.Op(gtx.Ops, tag)
+	cs.Pop()
+	op.Defer(gtx.Ops, m.Stop())
+}
+
+// inWidgetRect reports whether p (widget-local) lies inside the widget
+// rect (0,0,w,h).
+func inWidgetRect(p f32.Point, w, h int) bool {
+	return p.X >= 0 && p.Y >= 0 && p.X < float32(w) && p.Y < float32(h)
+}
 
 // valueEditor is an inline numeric input for fast value entry (issue
 // #46): while active, it replaces a widget's value readout with an
@@ -40,6 +78,9 @@ type valueEditor struct {
 	// skipFocusCheck suppresses the focus-loss check in the opening
 	// frame: the FocusCmd takes effect at frame end at the earliest.
 	skipFocusCheck bool
+	// widthPx caches the box width measured for widthPxPerSp.
+	widthPx      int
+	widthPxPerSp float32
 }
 
 // init lazily prepares the editor; the zero value is ready to use.
@@ -52,6 +93,7 @@ func (v *valueEditor) init() {
 	v.editor.SingleLine = true
 	v.editor.Submit = true
 	v.editor.InputHint = key.HintNumeric
+	v.editor.Alignment = text.Middle // center the entered value in the field
 }
 
 // begin opens the editor with text pre-filled and fully selected and
@@ -125,7 +167,8 @@ func (v *valueEditor) update(gtx layout.Context) (commit int, committed bool, ca
 }
 
 // layout draws the editor inside rect (widget-local px), styled like the
-// other inputs: a dark screen in a thin bezel with lit text.
+// other inputs: a dark screen in a thin bezel with lit text. The rect
+// width should come from boxWidth.
 func (v *valueEditor) layout(gtx layout.Context, th *Theme, rect image.Rectangle) {
 	v.init()
 	w, h := float32(rect.Dx()), float32(rect.Dy())
@@ -133,7 +176,7 @@ func (v *valueEditor) layout(gtx layout.Context, th *Theme, rect image.Rectangle
 	fillRect(gtx, x, y, w, h, th.PanelEdge)
 	fillRect(gtx, x+1, y+1, w-2, h-2, rgb(0x050705))
 	es := material.Editor(v.mth, &v.editor, "")
-	es.TextSize = unit.Sp(11)
+	es.TextSize = valueEditTextSize
 	es.Color = rgb(ledLit)
 	sel := rgb(ledLit)
 	sel.A = 60
@@ -141,6 +184,44 @@ func (v *valueEditor) layout(gtx layout.Context, th *Theme, rect image.Rectangle
 	child := gtx
 	child.Constraints = layout.Exact(image.Pt(rect.Dx()-4, rect.Dy()-4))
 	Offset(gtx, rect.Min.X+2, rect.Min.Y+2, func() { es.Layout(child) })
+}
+
+// boxWidth returns the editor box width in px: just wide enough for
+// four digits plus half a character of space on each side (the text is
+// center-aligned, so shorter values get larger margins). The result is
+// cached per PxPerSp.
+func (v *valueEditor) boxWidth(gtx layout.Context) int {
+	v.init()
+	if v.widthPx > 0 && v.widthPxPerSp == gtx.Metric.PxPerSp {
+		return v.widthPx
+	}
+	w := v.measureBoxWidth(gtx)
+	if w <= 0 {
+		w = gtx.Dp(40) // measurement failed: fall back to a fixed width
+	}
+	v.widthPx, v.widthPxPerSp = w, gtx.Metric.PxPerSp
+	return w
+}
+
+// measureBoxWidth measures four digits and one digit and adds half a
+// character of space on each side plus the box padding on both sides.
+func (v *valueEditor) measureBoxWidth(gtx layout.Context) int {
+	fourDigits, oneDigit := v.measureText(gtx, "0000"), v.measureText(gtx, "0")
+	if fourDigits <= 0 || oneDigit <= 0 {
+		return 0
+	}
+	return fourDigits + oneDigit + 2*editorBoxHPad
+}
+
+// measureText returns the width of s in px when rendered with the
+// editor's theme, font and text size. It layouts into a scratch op list
+// so nothing is painted.
+func (v *valueEditor) measureText(gtx layout.Context, s string) int {
+	v.init()
+	child := gtx
+	child.Ops = new(op.Ops)
+	child.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
+	return material.Label(v.mth, valueEditTextSize, s).Layout(child).Size.X
 }
 
 // scrollDelta converts a wheel delta to value steps: one notch (~120) is

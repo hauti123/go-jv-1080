@@ -136,7 +136,7 @@ func (f *Fader) Layout(gtx layout.Context, th *Theme, wDp, hDp int) layout.Dimen
 
 	// inline value editor overlay at the cap position (issue #46)
 	if f.edit.active {
-		ew, eh := gtx.Dp(40), gtx.Dp(14)
+		ew, eh := f.edit.boxWidth(gtx), gtx.Dp(14)
 		var x0, y0 int
 		if f.Style == FaderVertical {
 			const m = 3
@@ -171,6 +171,12 @@ func (f *Fader) Layout(gtx layout.Context, th *Theme, wDp, hDp int) layout.Dimen
 	event.Op(gtx.Ops, f)
 	cs.Pop()
 
+	// while the inline editor is open, a deferred window-wide catcher
+	// above all other widgets closes the editor on outside clicks
+	if f.edit.active {
+		deferOutsideClickCatcher(gtx, f)
+	}
+
 	return layout.Dimensions{Size: image.Pt(w, h)}
 }
 
@@ -194,6 +200,12 @@ func (f *Fader) processEvents(gtx layout.Context, w, h int) {
 		switch e.Kind {
 		case pointer.Press:
 			if e.Buttons != pointer.ButtonPrimary {
+				continue
+			}
+			if f.edit.active && !inWidgetRect(e.Position, w, h) {
+				// outside click via the deferred catcher: close the
+				// editor and discard the entered text
+				f.edit.cancel()
 				continue
 			}
 			if f.edit.active {

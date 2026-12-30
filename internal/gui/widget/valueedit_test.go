@@ -102,6 +102,40 @@ func TestParseIntValue(t *testing.T) {
 	}
 }
 
+// TestValueEditorBoxWidthFitsFourDigits pins the editor box sizing: the
+// text area is exactly four digits plus one character (half a char of
+// space on each side of the center-aligned text), and the width scales
+// with the display DPI.
+func TestValueEditorBoxWidthFitsFourDigits(t *testing.T) {
+	v := &valueEditor{}
+	gtx := layout.Context{
+		Ops:    new(op.Ops),
+		Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+	}
+	w := v.boxWidth(gtx)
+	textArea := w - 2*editorBoxHPad
+	four, one := v.measureText(gtx, "0000"), v.measureText(gtx, "0")
+	if four <= 0 || one <= 0 {
+		t.Fatalf("measurement failed: four=%d one=%d", four, one)
+	}
+	if textArea != four+one {
+		t.Errorf("text area = %d, want four digits + one char = %d", textArea, four+one)
+	}
+	if textArea < four {
+		t.Errorf("text area %d too narrow for four digits (%d)", textArea, four)
+	}
+	// cached for the same metric
+	if got := v.boxWidth(gtx); got != w {
+		t.Errorf("cached box width = %d, want %d", got, w)
+	}
+	// HiDPI: the width scales with PxPerSp
+	gtx2 := gtx
+	gtx2.Metric = unit.Metric{PxPerDp: 2, PxPerSp: 2}
+	if w2 := v.boxWidth(gtx2); w2 <= w {
+		t.Errorf("box width at 2x = %d, want > %d", w2, w)
+	}
+}
+
 func TestParsePanValue(t *testing.T) {
 	for s, want := range map[string]int{
 		"C": 0, "c": 0, "L64": -64, "l1": -1, "R63": 63, "r1": 1,
@@ -397,9 +431,40 @@ func TestKnobPressWhileEditingCancelsAndDrags(t *testing.T) {
 	}
 }
 
-// TestKnobFocusLossCancels pins that opening the editor on a second
-// knob closes the first knob's editor (keyboard focus moved on).
-func TestKnobFocusLossCancels(t *testing.T) {
+// TestKnobOutsideClickClosesEditor pins that a click outside the knob
+// while its editor is open closes the editor and discards the entered
+// text (issue #46 follow-up).
+func TestKnobOutsideClickClosesEditor(t *testing.T) {
+	th := DefaultTheme()
+	k := NewKnob(KnobMinMax, "LEVEL", "patch/temp/common/level", 0, 127)
+	k.Set(50)
+	h := newHarness()
+	knobFrame(h, k, &th)
+	h.click(36, 36, time.Second) // opens the editor
+	knobFrame(h, k, &th)
+	if !k.edit.active {
+		t.Fatal("click did not open the editor")
+	}
+	h.typeReplace(&k.edit, "999") // uncommitted change
+	knobFrame(h, k, &th)
+	h.click(150, 150, 2*time.Second) // outside the knob (72x82)
+	knobFrame(h, k, &th)
+	if k.edit.active {
+		t.Fatal("outside click did not close the editor")
+	}
+	if k.Value() != 50 {
+		t.Errorf("value = %d, want 50 (entered text discarded)", k.Value())
+	}
+	if k.dragging {
+		t.Error("outside click started a drag")
+	}
+}
+
+// TestKnobOutsideClickConsumed pins the modal dismiss semantics: while
+// an editor is open, an outside click is consumed by the deferred
+// catcher — it closes the editor but does not reach the widget under
+// the cursor; a second click interacts normally.
+func TestKnobOutsideClickConsumed(t *testing.T) {
 	th := DefaultTheme()
 	k1 := NewKnob(KnobMinMax, "L1", "patch/temp/common/level", 0, 127)
 	k2 := NewKnob(KnobMinMax, "L2", "patch/temp/common/level", 0, 127)
@@ -413,19 +478,48 @@ func TestKnobFocusLossCancels(t *testing.T) {
 		})
 	}
 	frame()
-	h.click(36, 36, time.Second) // knob 1
+	h.click(36, 36, time.Second) // knob 1: open editor
 	frame()
 	if !k1.edit.active {
 		t.Fatal("knob 1 editor did not open")
 	}
-	h.click(136, 36, 2*time.Second) // knob 2 (offset by 100px)
+	h.click(136, 36, 2*time.Second) // on knob 2, but consumed by knob 1's catcher
+	frame()
+	if k1.edit.active {
+		t.Error("knob 1 editor still open after outside click")
+	}
+	if k2.edit.active {
+		t.Error("knob 2 editor opened although the click was consumed")
+	}
+	h.click(136, 36, 3*time.Second) // second click reaches knob 2
 	frame()
 	if !k2.edit.active {
-		t.Fatal("knob 2 editor did not open")
+		t.Error("second click on knob 2 did not open its editor")
 	}
-	frame() // one more frame for knob 1 to notice the focus loss
-	if k1.edit.active {
-		t.Error("knob 1 editor still open after focus moved to knob 2")
+}
+
+// TestKnobFocusLossCancels pins the safety net for keyboard focus lost
+// without any click (e.g. window deactivate): the editor closes.
+func TestKnobFocusLossCancels(t *testing.T) {
+	th := DefaultTheme()
+	k := NewKnob(KnobMinMax, "LEVEL", "patch/temp/common/level", 0, 127)
+	k.Set(50)
+	h := newHarness()
+	knobFrame(h, k, &th)
+	h.click(36, 36, time.Second)
+	knobFrame(h, k, &th)
+	if !k.edit.active {
+		t.Fatal("click did not open the editor")
+	}
+	knobFrame(h, k, &th)                         // consume the opening-frame focus-check skip
+	h.r.Source().Execute(key.FocusCmd{Tag: nil}) // clear focus
+	knobFrame(h, k, &th)
+	knobFrame(h, k, &th)
+	if k.edit.active {
+		t.Error("editor still open after keyboard focus was cleared")
+	}
+	if k.Value() != 50 {
+		t.Errorf("value = %d, want 50 (unchanged)", k.Value())
 	}
 }
 
@@ -484,6 +578,32 @@ func TestFaderDragPositionsAbsolutely(t *testing.T) {
 	}
 	if f.Value() < 100 {
 		t.Errorf("value = %d after drag to top, want >= 100", f.Value())
+	}
+}
+
+// TestFaderOutsideClickClosesEditor pins that an outside click closes
+// the fader's editor and discards the entered text.
+func TestFaderOutsideClickClosesEditor(t *testing.T) {
+	th := DefaultTheme()
+	f := NewFader(FaderVertical, "LEV", "patch/temp/common/level", 0, 127)
+	f.Set(50)
+	h := newHarness()
+	frame := func() { h.frame(300, 300, func(gtx layout.Context) { f.Layout(gtx, &th, 48, 84) }) }
+	frame()
+	h.click(24, 42, time.Second) // opens the editor
+	frame()
+	if !f.edit.active {
+		t.Fatal("click did not open the fader editor")
+	}
+	h.typeReplace(&f.edit, "999") // uncommitted change
+	frame()
+	h.click(150, 150, 2*time.Second) // outside the fader (48x84)
+	frame()
+	if f.edit.active {
+		t.Fatal("outside click did not close the editor")
+	}
+	if f.Value() != 50 {
+		t.Errorf("value = %d, want 50 (entered text discarded)", f.Value())
 	}
 }
 

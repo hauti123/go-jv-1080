@@ -213,7 +213,7 @@ func (k *Knob) LayoutSize(gtx layout.Context, th *Theme, sizeDp int) layout.Dime
 	total := size + gtx.Dp(titleDp)
 	gtx.Constraints = layout.Exact(image.Pt(size, total))
 
-	k.processEvents(gtx)
+	k.processEvents(gtx, size, total)
 	k.draw(gtx, th, float64(size))
 
 	// Declare the knob's tag after drawing so it stays on top of its
@@ -222,6 +222,12 @@ func (k *Knob) LayoutSize(gtx layout.Context, th *Theme, sizeDp int) layout.Dime
 	cs := clip.Rect{Max: image.Pt(size, total)}.Push(gtx.Ops)
 	event.Op(gtx.Ops, k)
 	cs.Pop()
+
+	// while the inline editor is open, a deferred window-wide catcher
+	// above all other widgets closes the editor on outside clicks
+	if k.edit.active {
+		deferOutsideClickCatcher(gtx, k)
+	}
 
 	return layout.Dimensions{Size: image.Pt(size, total)}
 }
@@ -232,8 +238,10 @@ const dblClick = 400 * time.Millisecond
 var scrollAll = pointer.ScrollRange{Min: -(1 << 20), Max: 1 << 20}
 
 // processEvents handles drag / scroll / click / double-click like
-// gui-proto, plus the inline value editor of issue #46.
-func (k *Knob) processEvents(gtx layout.Context) {
+// gui-proto, plus the inline value editor of issue #46. w and h are the
+// widget rect used to tell inside presses from outside ones caught by
+// the deferred outside-click catcher.
+func (k *Knob) processEvents(gtx layout.Context, w, h int) {
 	for {
 		ev, ok := gtx.Event(pointer.Filter{
 			Target:  k,
@@ -251,6 +259,12 @@ func (k *Knob) processEvents(gtx layout.Context) {
 		switch e.Kind {
 		case pointer.Press:
 			if e.Buttons != pointer.ButtonPrimary {
+				continue
+			}
+			if k.edit.active && !inWidgetRect(e.Position, w, h) {
+				// outside click via the deferred catcher: close the
+				// editor and discard the entered text
+				k.edit.cancel()
 				continue
 			}
 			if k.edit.active {
@@ -389,7 +403,7 @@ func (k *Knob) draw(gtx layout.Context, th *Theme, size float64) {
 	// value as dot-matrix LED readout in the center of the cap; while
 	// entering a value (issue #46) the inline editor replaces it
 	if k.edit.active {
-		ew, eh := gtx.Dp(40), gtx.Dp(14)
+		ew, eh := k.edit.boxWidth(gtx), gtx.Dp(14)
 		x0, y0 := int(cx)-ew/2, int(cy)-eh/2
 		k.edit.layout(gtx, th, image.Rect(x0, y0, x0+ew, y0+eh))
 	} else {
