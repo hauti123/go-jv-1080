@@ -272,8 +272,11 @@ func (m *mixer) Layout(gtx layout.Context, th *widget.Theme) layout.Dimensions {
 func (m *mixer) layoutTone(gtx layout.Context, th *widget.Theme, i, x, stripW int) {
 	pad := gtx.Dp(unit.Dp(mixerPadDp))
 	labelH := gtx.Dp(unit.Dp(mixerLabelDp))
-	cell := gtx.Dp(unit.Dp(widget.FontCellDp * 2))
 	label := fmt.Sprintf("T%d", i+1)
+	cell := gtx.Dp(unit.Dp(widget.FontCellDp * 2))
+	if c := widget.FitCell(gtx, label, stripW-8); c < cell {
+		cell = c
+	}
 	ls := widget.PixelTextSize(label, cell)
 	widget.Offset(gtx, x+(stripW-ls.X)/2, pad, func() { widget.DrawPixelText(gtx, label, cell) })
 	// vertical level fader
