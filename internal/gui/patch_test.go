@@ -870,36 +870,39 @@ func TestPatchEditorEFXTwoWaySwitches(t *testing.T) {
 // TestPatchEditorEFXEnumDropdowns pins that an EFXPRM slot whose enum for
 // the current EFX type has more than two options renders as a dropdown when
 // the options do not fit a knob readout (>5 chars) or exceed 6 entries, and
-// stays a knob otherwise; the dropdown sends the wire value (option index)
+// stays a knob otherwise (slots named in efxSlotKnobNames always stay
+// knobs, issue #45); the widget sends the wire value (option index)
 // and mirrors into the knob and the EQ curve widget.
 func TestPatchEditorEFXEnumDropdowns(t *testing.T) {
 	p, out := newTestEditor()
-	// STEREO-EQ PRM5 P1 FREQ: 17 frequency options -> dropdown
+	// issue #45: STEREO-EQ PRM5 P1 FREQ / PRM8 P2 FREQ: 17 frequency
+	// options -> knobs with the frequency name in the readout; the knob
+	// sends the wire value (option index) and mirrors into the EQ curve
 	p.applyEFXType(efxTypeStereoEQ)
 	key := commonKey("efxprm5")
-	if !p.efxSlotIsDropdown(key) {
-		t.Fatal("STEREO-EQ PRM5 P1 FREQ should be a dropdown (17 options)")
+	if p.efxSlotIsDropdown(key) || p.efxSlotIsSwitch(key) {
+		t.Fatal("STEREO-EQ PRM5 P1 FREQ should be a knob (issue #45)")
 	}
-	dd := p.efxPrmDD[key]
-	if dd.Title != "P1 FREQ" || len(dd.Options) != 17 || dd.Options[10] != "2000" {
-		t.Errorf("P1 FREQ dropdown = title %q %d options [10]=%q, want P1 FREQ 17 options [10]=2000", dd.Title, len(dd.Options), dd.Options[10])
+	k := p.knobs[key]
+	if k.Title != "P1 FREQ" {
+		t.Errorf("P1 FREQ knob title = %q, want P1 FREQ", k.Title)
 	}
-	dd.OnChange(10)
+	k.OnChange(10)
 	if n := len(*out); n == 0 || (*out)[n-1].key != key || (*out)[n-1].value != 10 {
-		t.Errorf("send after dropdown change = %v, want [%s 10]", *out, key)
+		t.Errorf("send after knob change = %v, want [%s 10]", *out, key)
 	}
 	if x, _ := p.eq.Point(1); x != 10 {
-		t.Errorf("eq P1 x after dropdown change = %d, want 10", x)
-	}
-	if got := p.knobs[key].Value(); got != 10 {
-		t.Errorf("hidden knob after dropdown change = %d, want 10", got)
+		t.Errorf("eq P1 x after knob change = %d, want 10", x)
 	}
 	p.applyParam(key, 12)
-	if dd.Value() != 12 {
-		t.Errorf("dropdown after applyParam(12) = %d", dd.Value())
+	if got := k.Display(); got != "3150" {
+		t.Errorf("P1 FREQ knob after applyParam(12) = %q, want 3150", got)
 	}
 	if x, _ := p.eq.Point(1); x != 12 {
 		t.Errorf("eq P1 x after applyParam(12) = %d, want 12", x)
+	}
+	if key = commonKey("efxprm8"); p.efxSlotIsDropdown(key) {
+		t.Error("STEREO-EQ PRM8 P2 FREQ should be a knob (issue #45)")
 	}
 	// OVERDRIVE PRM5 AMP TYPE: 4 options but "BUILT-IN" is 8 chars -> dropdown
 	p.applyEFXType(1)
@@ -919,6 +922,41 @@ func TestPatchEditorEFXEnumDropdowns(t *testing.T) {
 	if got := p.knobs[key].Title; got != "WIDTH" {
 		t.Errorf("WIDTH knob title = %q, want WIDTH", got)
 	}
+	// issue #45: the acceleration and HF damp slots stay knobs despite
+	// their >6 options — the readout shows the option name
+	p.applyEFXType(20) // TIME-CONTROL-DELAY: PRM2 ACCEL, PRM5 HF DAMP
+	accel := commonKey("efxprm2")
+	if p.efxSlotIsDropdown(accel) || p.efxSlotIsSwitch(accel) {
+		t.Error("TIME-CONTROL-DELAY PRM2 ACCEL should be a knob (issue #45)")
+	}
+	p.applyParam(accel, 15)
+	if got := p.knobs[accel].Display(); got != "15" {
+		t.Errorf("ACCEL knob display at 15 = %q, want 15", got)
+	}
+	hfdamp := commonKey("efxprm5")
+	if p.efxSlotIsDropdown(hfdamp) {
+		t.Error("TIME-CONTROL-DELAY PRM5 HF DAMP should be a knob (issue #45)")
+	}
+	p.applyParam(hfdamp, 17)
+	if got := p.knobs[hfdamp].Display(); got != "BYPASS" {
+		t.Errorf("HF DAMP knob display at 17 = %q, want BYPASS", got)
+	}
+	p.applyEFXType(7) // ROTARY: PRM3 LOW ACCL, PRM7 HI ACCL
+	for _, k := range []string{commonKey("efxprm3"), commonKey("efxprm7")} {
+		if p.efxSlotIsDropdown(k) {
+			t.Errorf("ROTARY %s (LOW/HI ACCL) should be a knob (issue #45)", k)
+		}
+	}
+	p.applyEFXType(10) // HEXA-CHORUS: PRM4 DLY DEV, PRM6 PAN DEV
+	for _, k := range []string{commonKey("efxprm4"), commonKey("efxprm6")} {
+		if p.efxSlotIsDropdown(k) {
+			t.Errorf("HEXA-CHORUS %s (DLY/PAN DEV) should be a knob (issue #45)", k)
+		}
+	}
+	p.applyParam(commonKey("efxprm4"), 20)
+	if got := p.knobs[commonKey("efxprm4")].Display(); got != "20" {
+		t.Errorf("DLY DEV knob display at 20 = %q, want 20", got)
+	}
 }
 
 // TestPatchEditorValueNames pins that parameters with known value names
@@ -936,21 +974,64 @@ func TestPatchEditorValueNames(t *testing.T) {
 		t.Errorf("namesUseDropdown broken (>6 entries or >5 chars -> dropdown)")
 	}
 	p, out := newTestEditor()
-	// 8-entry LFO wave list -> dropdown (more than 6 entries), SAW at 2
-	wd := p.dds["patch/temp/tone/1/lfo1/wave"]
-	if wd == nil {
-		t.Fatal("lfo1 wave should be a dropdown (>6 entries)")
+	// 8-entry LFO wave list -> knob with name readout (issue #45:
+	// knobWithNames), SAW at 2
+	wk := p.knobs["patch/temp/tone/1/lfo1/wave"]
+	if wk == nil {
+		t.Fatal("lfo1 wave should be a knob (knobWithNames, issue #45)")
 	}
-	if len(wd.Options) != 8 || wd.Options[2] != "SAW" {
-		t.Errorf("lfo1 wave options = %v, want 8 entries with SAW at 2", wd.Options)
+	if _, ok := p.dds["patch/temp/tone/1/lfo1/wave"]; ok {
+		t.Error("lfo1 wave should not be a dropdown anymore (issue #45)")
 	}
-	wd.OnChange(2)
+	wk.Set(2)
+	if got := wk.Display(); got != "SAW" {
+		t.Errorf("lfo1 wave display at 2 = %q, want SAW", got)
+	}
+	wk.OnChange(2)
 	if n := len(*out); n == 0 || (*out)[n-1].key != "patch/temp/tone/1/lfo1/wave" || (*out)[n-1].value != 2 {
 		t.Errorf("lfo1 wave send = %v, want value 2", *out)
 	}
 	p.applyParam("patch/temp/tone/1/lfo1/wave", 2)
-	if wd.Value() != 2 {
-		t.Errorf("lfo1 wave dropdown after applyParam(2) = %d", wd.Value())
+	if got := wk.Display(); got != "SAW" {
+		t.Errorf("lfo1 wave knob after applyParam(2) = %q, want SAW", got)
+	}
+	// issue #45: further knobWithNames additions — lfo2 wave, TVA bias
+	// point (note names) and envelope curve, TVF velocity curve
+	for _, key := range []string{
+		"patch/temp/tone/1/lfo2/wave",
+		"patch/temp/tone/1/tva/biaspoint",
+		"patch/temp/tone/1/tva/envcurve",
+		"patch/temp/tone/1/tvf/velcurve",
+	} {
+		if p.knobs[key] == nil {
+			t.Errorf("%s should be a knob (knobWithNames, issue #45)", key)
+		}
+		if _, ok := p.dds[key]; ok {
+			t.Errorf("%s should not be a dropdown anymore (issue #45)", key)
+		}
+	}
+	bp := p.knobs["patch/temp/tone/1/tva/biaspoint"]
+	bp.Set(60)
+	if got := bp.Display(); got != "C4" {
+		t.Errorf("biaspoint display at 60 = %q, want C4", got)
+	}
+	ec := p.knobs["patch/temp/tone/1/tva/envcurve"]
+	ec.Set(6)
+	if got := ec.Display(); got != "7" {
+		t.Errorf("envcurve display at 6 = %q, want 7", got)
+	}
+	// issue #45: chorus output routing -> knob; "MIX+REV" (7 chars) shrinks
+	// in the readout
+	co := p.knobs["patch/temp/common/chorusout"]
+	if co == nil {
+		t.Fatal("chorusout should be a knob (knobWithNames, issue #45)")
+	}
+	if _, ok := p.dds["patch/temp/common/chorusout"]; ok {
+		t.Error("chorusout should not be a dropdown anymore (issue #45)")
+	}
+	co.Set(2)
+	if got := co.Display(); got != "MIX+REV" {
+		t.Errorf("chorusout display at 2 = %q, want MIX+REV", got)
 	}
 	// short names in a short list -> knob with name readout: LFO1 SYNC, CLOCK at 1
 	sk := p.knobs["patch/temp/tone/1/lfo1/sync"]
@@ -1472,5 +1553,66 @@ func TestParamBytes(t *testing.T) {
 	v, err := param.DecodeValue(b)
 	if err != nil || v != 42 {
 		t.Errorf("decoded wave number = %v, %v; want 42", v, err)
+	}
+}
+
+// TestPatchEditorTVAEnvelope pins the TVA envelope widget added in issue
+// #45: every tone gets a tva envelope with the 0..127 level range, T1-T4
+// and L1-L3 knobs (no L4 — the TVA has no l4 parameter, its release point
+// stays at the target 0), and device updates for tva parameters outside
+// the envelope (e.g. pan) still reach their knobs.
+func TestPatchEditorTVAEnvelope(t *testing.T) {
+	p, _ := newTestEditor()
+	for tone := 1; tone <= 4; tone++ {
+		base := fmt.Sprintf("patch/temp/tone/%d/tva", tone)
+		e := p.envs[base]
+		if e == nil {
+			t.Fatalf("tone %d: no TVA envelope", tone)
+		}
+		if e.LevelMin != 0 || e.LevelMax != 127 {
+			t.Errorf("tone %d: TVA envelope level range = %d..%d, want 0..127", tone, e.LevelMin, e.LevelMax)
+		}
+		if e.LevelKeys[3] != "" {
+			t.Errorf("tone %d: TVA envelope L4 key = %q, want unbound", tone, e.LevelKeys[3])
+		}
+		for i := 1; i <= 4; i++ {
+			if p.knobs[fmt.Sprintf("%s/t%d", base, i)] == nil {
+				t.Errorf("tone %d: no T%d knob", tone, i)
+			}
+		}
+		for i := 1; i <= 3; i++ {
+			if p.knobs[fmt.Sprintf("%s/l%d", base, i)] == nil {
+				t.Errorf("tone %d: no L%d knob", tone, i)
+			}
+		}
+		if p.knobs[base+"/l4"] != nil {
+			t.Errorf("tone %d: unexpected L4 knob", tone)
+		}
+	}
+	// pitch keeps the bipolar range, tvf gets 0..127 (issue #45)
+	if e := p.envs["patch/temp/tone/1/pitch"]; e.LevelMin != -63 || e.LevelMax != 63 {
+		t.Errorf("pitch envelope range = %d..%d, want -63..63", e.LevelMin, e.LevelMax)
+	}
+	if e := p.envs["patch/temp/tone/1/tvf"]; e.LevelMin != 0 || e.LevelMax != 127 {
+		t.Errorf("tvf envelope range = %d..%d, want 0..127", e.LevelMin, e.LevelMax)
+	}
+	// device updates reach the envelope and the non-envelope tva knobs
+	e := p.envs["patch/temp/tone/1/tva"]
+	p.applyParam("patch/temp/tone/1/tva/t2", 90)
+	if tv, _ := e.Point(1); tv != 90 {
+		t.Errorf("tva envelope t2 after applyParam = %d, want 90", tv)
+	}
+	p.applyParam("patch/temp/tone/1/tva/l3", 100)
+	if _, lv := e.Point(2); lv != 100 {
+		t.Errorf("tva envelope l3 after applyParam = %d, want 100", lv)
+	}
+	p.applyParam("patch/temp/tone/1/tva/pan", -10)
+	if got := p.knobs["patch/temp/tone/1/tva/pan"].Value(); got != -10 {
+		t.Errorf("tva pan knob after applyParam = %d, want -10", got)
+	}
+	// the unbound L4 point stays at the release target 0
+	p.applyParam("patch/temp/tone/1/tva/t4", 70)
+	if tv, lv := e.Point(3); tv != 70 || lv != 0 {
+		t.Errorf("tva envelope release point = (%d,%d), want (70,0)", tv, lv)
 	}
 }

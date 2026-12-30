@@ -9,7 +9,8 @@ import (
 )
 
 // TestRelativeTimes pins the value model: SetAll/Point round-trip relative
-// times and levels, and pixel x is the cumulative sum over 4*127.
+// times and levels, and pixel x is the cumulative sum over envMaxTime
+// (4*127 plus the fixed sustain segment, issue #45).
 func TestRelativeTimes(t *testing.T) {
 	e := NewEnvelope("ENV", [4]string{"t0", "t1", "t2", "t3"}, [4]string{"l0", "l1", "l2", "l3"})
 	e.SetAll([4]int{10, 20, 30, 40}, [4]int{-63, 0, 63, -10})
@@ -19,9 +20,23 @@ func TestRelativeTimes(t *testing.T) {
 			t.Errorf("Point(%d) = (%d,%d)", i, tv, lv)
 		}
 	}
-	// t1=10, t2=20 -> point 1 at cumulative 30 of 508
-	if p := e.points[1].X; p < 29.0/508-0.001 || p > 31.0/508+0.001 {
-		t.Errorf("point 1 x = %v, want ~30/508", p)
+	// t1=10, t2=20 -> point 1 at cumulative 30 of envMaxTime
+	want := float32(30) / float32(envMaxTime)
+	if p := e.points[1].X; p < want-0.001 || p > want+0.001 {
+		t.Errorf("point 1 x = %v, want ~30/%d", p, envMaxTime)
+	}
+	// issue #45: the release point sits after the fixed sustain segment
+	want3 := float32(10+20+30+envSustainTime+40) / float32(envMaxTime)
+	if p := e.points[3].X; p < want3-0.001 || p > want3+0.001 {
+		t.Errorf("point 3 x = %v, want ~%d/%d (incl. sustain)", p, 10+20+30+envSustainTime+40, envMaxTime)
+	}
+	// key-off marker at the end of the sustain segment, at the L3 level
+	wantK := float32(10+20+30+envSustainTime) / float32(envMaxTime)
+	if e.keyOff.X < wantK-0.001 || e.keyOff.X > wantK+0.001 {
+		t.Errorf("keyOff x = %v, want ~%d/%d", e.keyOff.X, 10+20+30+envSustainTime, envMaxTime)
+	}
+	if e.keyOff.Y != e.points[2].Y {
+		t.Errorf("keyOff y = %v, want L3 level y = %v", e.keyOff.Y, e.points[2].Y)
 	}
 }
 
@@ -37,8 +52,8 @@ func TestSetTimeBounds(t *testing.T) {
 		t.Errorf("t2 = %d, want 127", e.times[1])
 	}
 	total := e.times[0] + e.times[1] + e.times[2] + e.times[3]
-	if total > envMaxTime {
-		t.Errorf("total = %d > %d", total, envMaxTime)
+	if total > envMaxSum {
+		t.Errorf("total = %d > %d", total, envMaxSum)
 	}
 	if e.times[2] != 40 || e.times[3] != 40 {
 		t.Errorf("following segments changed: %v, want t3=t4=40 (lengths preserved)", e.times)
@@ -67,13 +82,13 @@ func dragSeq(e *Envelope, i int, iw, ih float32, deltas ...f32.Point) {
 }
 
 // TestDragInDeviceUnits pins dragBy: the pixel delta is converted to device
-// units (envMaxTime over iw px, 126 over ih px), accumulated onto the
+// units (envMaxTime over iw px, level span over ih px), accumulated onto the
 // press-time values, applied to the dragged point only, with segment bounds
 // enforced.
 func TestDragInDeviceUnits(t *testing.T) {
 	e := NewEnvelope("ENV", [4]string{"t0", "t1", "t2", "t3"}, [4]string{"l0", "l1", "l2", "l3"})
 	e.SetAll([4]int{40, 40, 40, 40}, [4]int{0, 20, -20, 0})
-	iw, ih := float32(508), float32(126) // 1px == 1 device unit
+	iw, ih := float32(envMaxTime), float32(126) // 1px == 1 device unit
 	// drag right 30px, up 10px in one event
 	dragSeq(e, 1, iw, ih, f32.Pt(30, -10))
 	if e.times[1] != 70 {
@@ -87,8 +102,9 @@ func TestDragInDeviceUnits(t *testing.T) {
 		t.Errorf("following segments = %d,%d, want 40,40 (unchanged)", e.times[2], e.times[3])
 	}
 	// pixel position reflects cumulative time
-	if p := e.points[1].X; p < 109.0/508-0.001 || p > 111.0/508+0.001 {
-		t.Errorf("point 1 x = %v, want ~110/508 (40+70)", p)
+	want := float32(110) / float32(envMaxTime)
+	if p := e.points[1].X; p < want-0.001 || p > want+0.001 {
+		t.Errorf("point 1 x = %v, want ~110/%d (40+70)", p, envMaxTime)
 	}
 }
 
@@ -99,7 +115,7 @@ func TestDragInDeviceUnits(t *testing.T) {
 func TestDragAccumulates(t *testing.T) {
 	e := NewEnvelope("ENV", [4]string{"t0", "t1", "t2", "t3"}, [4]string{"l0", "l1", "l2", "l3"})
 	e.SetAll([4]int{40, 40, 40, 40}, [4]int{0, 20, -20, 0})
-	iw, ih := float32(508), float32(126)
+	iw, ih := float32(envMaxTime), float32(126)
 	// 3 events of +10px each == one +30px event
 	dragSeq(e, 1, iw, ih, f32.Pt(10, 0), f32.Pt(10, 0), f32.Pt(10, 0))
 	if e.times[1] != 70 {
@@ -173,7 +189,7 @@ func TestHitTestSelectsPressedHandle(t *testing.T) {
 func TestDragFrameSwitchSkipped(t *testing.T) {
 	e := NewEnvelope("ENV", [4]string{"t0", "t1", "t2", "t3"}, [4]string{"l0", "l1", "l2", "l3"})
 	e.SetAll([4]int{40, 40, 40, 40}, [4]int{0, 20, -20, 0})
-	iw, ih := float32(508), float32(126)
+	iw, ih := float32(envMaxTime), float32(126)
 	w, h := 846, 263
 	i := 2
 	e.beginDrag(i, 1, f32.Pt(100, 50))
@@ -209,11 +225,11 @@ func TestDragSmallDeltasNotLost(t *testing.T) {
 	iw, ih := float32(818), float32(224) // real widget inner size: 1px < 1 unit
 	i := 1
 	e.beginDrag(i, 1, f32.Pt(0, 0))
-	// 100 events of +1px right: each is 508/818 = 0.621 units, must accumulate
+	// 100 events of +1px right: each is envMaxTime/818 units, must accumulate
 	for k := 0; k < 100; k++ {
 		e.dragBy(i, 1, 0, iw, ih)
 	}
-	want := 10 + int(float32(math.Round(float64(100.0/iw*508)))) // 10 + 62 = 72
+	want := 10 + int(float32(math.Round(float64(100.0/iw*float32(envMaxTime))))) // 10 + 70 = 80
 	if e.times[i] != want {
 		t.Errorf("100x1px drag: t=%d, want %d (no rounding loss)", e.times[i], want)
 	}
@@ -242,7 +258,7 @@ func TestDragDeltaScaledByPxPerDp(t *testing.T) {
 	// one event of +10 logical dp = +17.5 physical px
 	dx := float32(10) * ppdp
 	e.dragBy(i, dx, 0, iw, ih)
-	want := 10 + int(float32(math.Round(float64(17.5/iw*508))))
+	want := 10 + int(float32(math.Round(float64(17.5/iw*float32(envMaxTime)))))
 	if e.times[i] != want {
 		t.Errorf("t after +10dp at scale %.2f: %d, want %d", ppdp, e.times[i], want)
 	}

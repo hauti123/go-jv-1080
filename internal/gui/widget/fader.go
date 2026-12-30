@@ -3,6 +3,7 @@ package widget
 import (
 	"image"
 	"math"
+	"strconv"
 
 	"gioui.org/f32"
 	"gioui.org/io/event"
@@ -28,10 +29,11 @@ const (
 
 // Fader is a linear slider in the MK-II look of the other widgets: a
 // groove with a lit portion from the minimum end up to the cap, and a
-// metal cap with a marker line. Unlike the Knob, the cap position maps
-// absolutely onto the dragged position (like a real mixer fader), so a
-// single click jumps the value to that position. Mouse wheel steps the
-// value.
+// metal cap with a marker line. The cap position maps absolutely onto
+// the dragged position (like a real mixer fader). Mouse wheel steps the
+// value, Ctrl+mouse wheel steps by ten. A click without drag opens an
+// inline editor to type a value directly (Enter commits, Esc cancels)
+// — this replaces the former click-to-jump (issue #46).
 //
 // A fader is bound to a device parameter through Key, a path-like string
 // (e.g. "patch/temp/common/level") that is resolved solely by the device
@@ -46,11 +48,17 @@ type Fader struct {
 	value int
 
 	dragging  bool
+	dragged   bool // drag moved beyond clickSlopPx (else it is a click)
 	pointerID pointer.ID
+	start     f32.Point
+
+	// edit is the inline value editor (issue #46): a click without drag
+	// opens it as an overlay at the cap position.
+	edit valueEditor
 
 	// OnChange is called with the new value whenever the user changes it
-	// by dragging or scrolling. It is not called for programmatic Set
-	// calls.
+	// by dragging, scrolling or inline value entry. It is not called for
+	// programmatic Set calls.
 	OnChange func(v int)
 }
 
@@ -122,17 +130,58 @@ func (f *Fader) Layout(gtx layout.Context, th *Theme, wDp, hDp int) layout.Dimen
 	}
 	gtx.Constraints = layout.Exact(image.Pt(w, h))
 
-	// declare the fader's tag at its clip area, then drain its events
-	cs := clip.Rect{Max: image.Pt(w, h)}.Push(gtx.Ops)
-	event.Op(gtx.Ops, f)
-	cs.Pop()
 	f.processEvents(gtx, w, h)
 
 	f.draw(gtx, th, w, h)
+
+	// inline value editor overlay at the cap position (issue #46)
+	if f.edit.active {
+		ew, eh := f.edit.boxWidth(gtx), gtx.Dp(14)
+		var x0, y0 int
+		if f.Style == FaderVertical {
+			const m = 3
+			capY := float32(h-m) - float32(f.frac())*float32(h-2*m)
+			x0 = (w - ew) / 2
+			y0 = int(capY) - eh/2
+			if y0 < 0 {
+				y0 = 0
+			}
+			if y0 > h-eh {
+				y0 = h - eh
+			}
+		} else {
+			const m = 3
+			capX := float32(m) + float32(f.frac())*float32(w-2*m)
+			x0 = int(capX) - ew/2
+			if x0 < 0 {
+				x0 = 0
+			}
+			if x0 > w-ew {
+				x0 = w - ew
+			}
+			y0 = (h - eh) / 2
+		}
+		f.edit.layout(gtx, th, image.Rect(x0, y0, x0+ew, y0+eh))
+	}
+
+	// Declare the fader's tag after drawing so it stays on top of its
+	// inline value editor: clicks anywhere on the fader reach the fader
+	// (cancel/drag), not the editor.
+	cs := clip.Rect{Max: image.Pt(w, h)}.Push(gtx.Ops)
+	event.Op(gtx.Ops, f)
+	cs.Pop()
+
+	// while the inline editor is open, a deferred window-wide catcher
+	// above all other widgets closes the editor on outside clicks
+	if f.edit.active {
+		deferOutsideClickCatcher(gtx, f)
+	}
+
 	return layout.Dimensions{Size: image.Pt(w, h)}
 }
 
-// processEvents handles press/drag (absolute position) and scroll steps.
+// processEvents handles press/drag (absolute position), click to enter a
+// value and scroll steps (Ctrl = ten steps, issue #46).
 func (f *Fader) processEvents(gtx layout.Context, w, h int) {
 	for {
 		ev, ok := gtx.Event(pointer.Filter{
@@ -153,33 +202,67 @@ func (f *Fader) processEvents(gtx layout.Context, w, h int) {
 			if e.Buttons != pointer.ButtonPrimary {
 				continue
 			}
+			if f.edit.active && !inWidgetRect(e.Position, w, h) {
+				// outside click via the deferred catcher: close the
+				// editor and discard the entered text
+				f.edit.cancel()
+				continue
+			}
+			if f.edit.active {
+				f.edit.cancel() // press on the fader ends editing
+			}
 			f.dragging = true
+			f.dragged = false
 			f.pointerID = e.PointerID
+			f.start = e.Position
 			gtx.Execute(pointer.GrabCmd{Tag: f, ID: e.PointerID})
-			f.set(f.valueAt(e.Position, w, h))
+			// The value no longer jumps on press: a click without drag
+			// opens the inline editor on release (issue #46).
 		case pointer.Drag:
 			if !f.dragging || e.PointerID != f.pointerID {
 				continue
 			}
-			f.set(f.valueAt(e.Position, w, h))
-		case pointer.Release, pointer.Cancel:
-			f.dragging = false
-		case pointer.Scroll:
-			// one wheel notch is ~120; Scroll.Y is negative scrolling up
-			n := int(math.Round(float64(-e.Scroll.Y) / 120))
-			if n == 0 {
-				if e.Scroll.Y < 0 {
-					n = 1
-				} else if e.Scroll.Y > 0 {
-					n = -1
+			dx := e.Position.X - f.start.X
+			dy := e.Position.Y - f.start.Y
+			if !f.dragged {
+				// dead zone: small movements still count as a click
+				if math.Abs(float64(dx)) < clickSlopPx && math.Abs(float64(dy)) < clickSlopPx {
+					continue
 				}
+				f.dragged = true
 			}
+			f.set(f.valueAt(e.Position, w, h))
+		case pointer.Release:
+			if f.dragging && e.PointerID == f.pointerID && !f.dragged {
+				f.openEditor(gtx) // click without drag: enter value
+			}
+			f.dragging = false
+			f.dragged = false
+		case pointer.Cancel:
+			f.dragging = false
+			f.dragged = false
+		case pointer.Scroll:
+			if f.edit.active {
+				continue // the wheel does not change the value while entering
+			}
+			n := scrollDelta(e.Scroll.Y, e.Modifiers)
 			if f.Style == FaderHorizontal {
 				n = -n // wheel up moves right for horizontal faders
 			}
 			f.set(f.value + n)
 		}
 	}
+	// inline value editor (issue #46): drains key events every frame
+	// while active and applies committed values
+	if val, committed, _ := f.edit.update(gtx); committed {
+		f.set(val)
+	}
+}
+
+// openEditor opens the inline value editor with the current value
+// pre-filled and selected (issue #46: click to enter value).
+func (f *Fader) openEditor(gtx layout.Context) {
+	f.edit.begin(gtx, strconv.Itoa(f.value), "0123456789+-", parseIntValue)
 }
 
 // set clamps and applies a new value and reports it through OnChange.

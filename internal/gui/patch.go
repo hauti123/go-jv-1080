@@ -10,6 +10,7 @@ import (
 
 	"gioui.org/font/gofont"
 	"gioui.org/io/event"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -559,13 +560,21 @@ func namesUseDropdown(names []string) bool {
 // dropdown (see namesUseDropdown), but which are rendered as a knob
 // instead — e.g. the reverb HF damp (unit Hz below the knob), the key range
 // note selectors, FXM depth and the controller destinations. Per-tone
-// keys use the tone/1 template.
+// keys use the tone/1 template. Issue #45 adds the LFO wave selectors, the
+// TVA bias point and envelope curve, the TVF velocity curve and the chorus
+// output routing (MIX/REV/MIX+REV — the readout shrinks for "MIX+REV").
 var knobWithNames = func() map[string]bool {
 	m := map[string]bool{
-		"patch/temp/common/hfdamp":   true,
-		"patch/temp/tone/1/keylower": true,
-		"patch/temp/tone/1/keyupper": true,
-		"patch/temp/tone/1/fxmdepth": true,
+		"patch/temp/common/hfdamp":        true,
+		"patch/temp/common/chorusout":     true,
+		"patch/temp/tone/1/keylower":      true,
+		"patch/temp/tone/1/keyupper":      true,
+		"patch/temp/tone/1/fxmdepth":      true,
+		"patch/temp/tone/1/lfo1/wave":     true,
+		"patch/temp/tone/1/lfo2/wave":     true,
+		"patch/temp/tone/1/tva/biaspoint": true,
+		"patch/temp/tone/1/tva/envcurve":  true,
+		"patch/temp/tone/1/tvf/velcurve":  true,
 	}
 	for c := 1; c <= 3; c++ {
 		for d := 1; d <= 4; d++ {
@@ -720,12 +729,32 @@ func (p *patchEditor) efxSlotIsSwitch(key string) bool {
 	return ok && spec.Kind == jv1080.EFXEnum && len(spec.Options) == 2
 }
 
+// efxSlotKnobNames are the EFX parameter names whose enum slots render as
+// a knob instead of a dropdown even when their options would normally
+// force one (issue #45): the acceleration slots (0-15), the HF damp
+// slots (200 Hz..8 kHz/BYPASS), the HEXA-CHORUS deviation slots
+// (DLY DEV/PAN DEV, 0-20) and the STEREO-EQ peaking frequency slots
+// (P1/P2 FREQ, 200 Hz..8 kHz) read naturally as a knob turn with the
+// option name in the readout.
+var efxSlotKnobNames = map[string]bool{
+	"ACCEL":         true,
+	"LOW ACCL":      true,
+	"HI ACCL":       true,
+	"HF DAMP":       true,
+	"DELAY HF DAMP": true,
+	"DLY DEV":       true,
+	"PAN DEV":       true,
+	"P1 FREQ":       true,
+	"P2 FREQ":       true,
+}
+
 // efxSlotIsDropdown reports whether the efxprm key currently renders as a
 // dropdown (its spec for the current EFX type is an enum with more than two
-// options that do not fit a knob readout or exceed 6 entries).
+// options that do not fit a knob readout or exceed 6 entries, unless the
+// parameter name is excepted in efxSlotKnobNames).
 func (p *patchEditor) efxSlotIsDropdown(key string) bool {
 	spec, ok := p.efxSpec(key)
-	return ok && spec.Kind == jv1080.EFXEnum && len(spec.Options) != 2 && namesUseDropdown(spec.Options)
+	return ok && spec.Kind == jv1080.EFXEnum && len(spec.Options) != 2 && namesUseDropdown(spec.Options) && !efxSlotKnobNames[spec.Name]
 }
 
 // addKnob creates a knob for a raw/bipolar/pan parameter and wires its
@@ -836,7 +865,10 @@ func (p *patchEditor) addControlWidget(key string, cw controlWidget) {
 }
 
 // addEnvelope creates the 4-point envelope editor for a tone sub-block
-// (pitch or tvf) and wires its OnChange to send.
+// (pitch, tvf or tva) and wires its OnChange to send. The level range is
+// taken from the block's l1 parameter (pitch: -63..+63, tvf/tva: 0..127);
+// level keys without a device parameter (the TVA has no l4) stay unbound
+// and the envelope holds that point at the release target 0 (issue #45).
 func (p *patchEditor) addEnvelope(t int, block string) {
 	base := toneKey(t, block, "")
 	base = strings.TrimSuffix(base, "/")
@@ -844,11 +876,19 @@ func (p *patchEditor) addEnvelope(t int, block string) {
 	for i := 0; i < 4; i++ {
 		tk[i] = fmt.Sprintf("%s/t%d", base, i+1)
 		lk[i] = fmt.Sprintf("%s/l%d", base, i+1)
+		if _, err := jv1080.ResolveParam(lk[i]); err != nil {
+			lk[i] = "" // no such level parameter (e.g. tva/l4)
+		}
 	}
 	e := widget.NewEnvelope(strings.ToUpper(block)+" ENV", tk, lk)
+	if param, err := jv1080.ResolveParam(toneKey(t, block, "l1")); err == nil {
+		e.SetLevelRange(param.Min, param.Max)
+	}
 	e.OnChange = func(timeKey string, timeVal int, levelKey string, levelVal int) {
 		p.send(timeKey, timeVal)
-		p.send(levelKey, levelVal)
+		if levelKey != "" {
+			p.send(levelKey, levelVal)
+		}
 		// sync the knobs bound to the same parameters
 		if k, ok := p.knobs[timeKey]; ok {
 			k.Set(timeVal)
@@ -858,11 +898,14 @@ func (p *patchEditor) addEnvelope(t int, block string) {
 		}
 	}
 	p.envs[base] = e
-	// one knob per envelope parameter (t1-t4, l1-l4), laid out under the
-	// envelope widget; each knob change is mirrored into the envelope
+	// one knob per envelope parameter (t1-t4, l1-l4 where present), laid
+	// out under the envelope widget; each knob change is mirrored into
+	// the envelope
 	for i := 0; i < 4; i++ {
 		p.addEnvPointKnob(tk[i], fmt.Sprintf("T%d", i+1))
-		p.addEnvPointKnob(lk[i], fmt.Sprintf("L%d", i+1))
+		if lk[i] != "" {
+			p.addEnvPointKnob(lk[i], fmt.Sprintf("L%d", i+1))
+		}
 	}
 }
 
@@ -1140,6 +1183,7 @@ func (p *patchEditor) buildTone(t int) {
 	p.addWaveSel(t)
 	p.addEnvelope(t, "pitch")
 	p.addEnvelope(t, "tvf")
+	p.addEnvelope(t, "tva")
 	// all tone parameters except the wave group/number and the envelope
 	// times/levels become knobs
 	skip := map[string]bool{
@@ -1188,7 +1232,7 @@ func (p *patchEditor) buildTone(t int) {
 		{"LFO 2", "lfo2", lfo, false},
 		{"PITCH", "pitch", []string{"coarse", "fine", "random", "keyfollow", "depth", "velsense", "vt1", "vt4", "envkeyfollow"}, true},
 		{"TVF", "tvf", []string{"filtertype", "cutoff", "cutoffkeyfollow", "resonance", "velres", "envdepth", "velcurve", "velsens", "vt1", "vt4", "envkeyfollow"}, true},
-		{"TVA", "tva", []string{"level", "biasdir", "biaspoint", "bias", "envcurve", "envvel", "vt1", "vt4", "envkeyfollow", "pan", "pankeyfollow", "randompan", "altpan", "t1", "t2", "t3", "t4", "l1", "l2", "l3"}, false},
+		{"TVA", "tva", []string{"level", "biasdir", "biaspoint", "bias", "envcurve", "envvel", "vt1", "vt4", "envkeyfollow", "pan", "pankeyfollow", "randompan", "altpan"}, true},
 		{"EFX", "efx", []string{"output", "outputlevel", "chorus", "reverb"}, false},
 	}
 	var secs []section
@@ -1206,9 +1250,13 @@ func (p *patchEditor) buildTone(t int) {
 			base := strings.TrimSuffix(toneKey(t, d.block, ""), "/")
 			items = append(items, item{kind: itemEnv, key: base})
 			// knobs for the same envelope parameters, in the rows below
+			// (only for parameters that exist — the TVA has no l4)
 			for i := 1; i <= 4; i++ {
-				items = append(items, item{kind: itemKnob, key: fmt.Sprintf("%s/t%d", base, i)})
-				items = append(items, item{kind: itemKnob, key: fmt.Sprintf("%s/l%d", base, i)})
+				for _, key := range []string{fmt.Sprintf("%s/t%d", base, i), fmt.Sprintf("%s/l%d", base, i)} {
+					if _, ok := p.knobs[key]; ok {
+						items = append(items, item{kind: itemKnob, key: key})
+					}
+				}
 			}
 		}
 		secs = append(secs, section{title: d.title, items: items})
@@ -1218,13 +1266,13 @@ func (p *patchEditor) buildTone(t int) {
 }
 
 // isEnvPoint reports whether name is an envelope time/level key (t1-t4,
-// l1-l4) of an envelope sub-block (pitch/tvf).
+// l1-l4) of an envelope sub-block (pitch/tvf/tva).
 func isEnvPoint(block, name string) bool {
 	if len(name) != 2 || (name[0] != 't' && name[0] != 'l') || name[1] < '1' || name[1] > '4' {
 		return false
 	}
 	segs := strings.Split(block, "/")
-	return len(segs) == 3 && (segs[2] == "pitch" || segs[2] == "tvf")
+	return len(segs) == 3 && (segs[2] == "pitch" || segs[2] == "tvf" || segs[2] == "tva")
 }
 
 // ensureAllParams appends an "OTHER" section with knobs for all
@@ -1291,10 +1339,128 @@ func isWaveParam(block, name string) bool {
 	return len(segs) == 2 && segs[0] == "tone"
 }
 
+// patchTabKeyFilters are the only keyboard shortcuts handled by the patch
+// editor. TAB is a system key in Gio, so it must be named explicitly.
+var patchTabKeyFilters = []event.Filter{
+	key.Filter{Name: key.NameTab, Optional: key.ModShift},
+	key.Filter{Name: "C", Required: key.ModAlt},
+	key.Filter{Name: "1", Required: key.ModAlt},
+	key.Filter{Name: "2", Required: key.ModAlt},
+	key.Filter{Name: "3", Required: key.ModAlt},
+	key.Filter{Name: "4", Required: key.ModAlt},
+}
+
+// keyboardCaptured reports whether a text editor or an open dropdown should
+// keep its normal keyboard behavior instead of switching patch tabs.
+func (p *patchEditor) keyboardCaptured(gtx layout.Context) bool {
+	if p.name != nil && p.name.HasFocus(gtx) {
+		return true
+	}
+	for _, d := range p.dds {
+		if d != nil && d.IsOpen() {
+			return true
+		}
+	}
+	for _, d := range p.efxPrmDD {
+		if d != nil && d.IsOpen() {
+			return true
+		}
+	}
+	for _, w := range p.waves {
+		if w == nil {
+			continue
+		}
+		if (w.grp != nil && w.grp.IsOpen()) || (w.dd != nil && w.dd.IsOpen()) {
+			return true
+		}
+	}
+	return false
+}
+
+// handleTabKeys applies the patch-editor keyboard shortcuts. The filters are
+// registered only while no text editor or dropdown is capturing keys, leaving
+// those controls' normal keyboard handling untouched.
+func (p *patchEditor) handleTabKeys(gtx layout.Context) {
+	if p.keyboardCaptured(gtx) {
+		return
+	}
+	for {
+		ev, ok := gtx.Event(patchTabKeyFilters...)
+		if !ok {
+			return
+		}
+		e, ok := ev.(key.Event)
+		if !ok || e.State != key.Press {
+			continue
+		}
+		if e.Name == key.NameTab {
+			delta := 1
+			if e.Modifiers&key.ModShift != 0 {
+				delta = -1
+			}
+			p.cycleTab(delta)
+			continue
+		}
+		if e.Modifiers&key.ModAlt == 0 {
+			continue
+		}
+		switch e.Name {
+		case "C":
+			p.tabs.Select(0)
+		case "1":
+			p.tabs.Select(1)
+		case "2":
+			p.tabs.Select(2)
+		case "3":
+			p.tabs.Select(3)
+		case "4":
+			p.tabs.Select(4)
+		}
+	}
+}
+
+// cycleTab moves the selected patch tab by delta, wrapping at either end.
+func (p *patchEditor) cycleTab(delta int) {
+	n := len(p.tabs.Labels)
+	if n == 0 {
+		return
+	}
+	next := (p.tabs.Selected + delta) % n
+	if next < 0 {
+		next += n
+	}
+	p.tabs.Select(next)
+}
+
+// updateTabDimming mirrors the tone on/off switches into the tab labels and
+// reports whether any label changed. COMMON is never dimmed; selected tabs
+// keep their normal selected chrome.
+func (p *patchEditor) updateTabDimming() bool {
+	n := len(p.tabs.Labels)
+	if len(p.tabs.Dimmed) != n {
+		p.tabs.Dimmed = make([]bool, n)
+	}
+	changed := false
+	for i := range p.tabs.Dimmed {
+		dimmed := false
+		if i >= 1 && i <= 4 {
+			tg := p.toggles[toneKey(i, "", "switch")]
+			dimmed = tg != nil && !tg.On()
+		}
+		if p.tabs.Dimmed[i] != dimmed {
+			p.tabs.Dimmed[i] = dimmed
+			changed = true
+		}
+	}
+	return changed
+}
+
 // Layout renders the tab bar and the scrollable content of the selected
 // tab.
 func (p *patchEditor) Layout(gtx layout.Context, th *widget.Theme) layout.Dimensions {
 	p.now = gtx.Now
+	p.handleTabKeys(gtx)
+	p.updateTabDimming()
 	// drain the doc-overlay scrim first: a click outside the overlay
 	// closes it before anything else in this frame (a right-click on
 	// another parameter then re-opens the overlay for that parameter
@@ -1317,6 +1483,11 @@ func (p *patchEditor) Layout(gtx layout.Context, th *widget.Theme) layout.Dimens
 	)
 	if p.docKey != "" {
 		p.layoutDocOverlay(gtx, th)
+	}
+	// A tone toggle is laid out after the tab bar. If it changed state during
+	// this pass, redraw once so its tab title does not remain one frame stale.
+	if p.updateTabDimming() {
+		gtx.Execute(op.InvalidateCmd{})
 	}
 	return dims
 }
@@ -2214,7 +2385,9 @@ func (p *patchEditor) applyParam(key string, value any) {
 		return
 	}
 	// envelope time/level keys: "<block>/tN" or "<block>/lN" — update the
-	// envelope widget and the knob bound to the same parameter
+	// envelope widget and the knob bound to the same parameter; other
+	// parameters of an envelope block (e.g. tva/pan, pitch/coarse) fall
+	// through to the generic knob branch below
 	if block := key[:strings.LastIndex(key, "/")]; block != "" {
 		if e, ok := p.envs[block]; ok {
 			name := key[strings.LastIndex(key, "/")+1:]
@@ -2232,8 +2405,8 @@ func (p *patchEditor) applyParam(key string, value any) {
 					}
 				}
 				e.SetPoint(i, tv, lv)
+				return
 			}
-			return
 		}
 	}
 	if k, ok := p.knobs[key]; ok {
