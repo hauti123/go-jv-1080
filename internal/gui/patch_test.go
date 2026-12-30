@@ -870,36 +870,39 @@ func TestPatchEditorEFXTwoWaySwitches(t *testing.T) {
 // TestPatchEditorEFXEnumDropdowns pins that an EFXPRM slot whose enum for
 // the current EFX type has more than two options renders as a dropdown when
 // the options do not fit a knob readout (>5 chars) or exceed 6 entries, and
-// stays a knob otherwise; the dropdown sends the wire value (option index)
+// stays a knob otherwise (slots named in efxSlotKnobNames always stay
+// knobs, issue #45); the widget sends the wire value (option index)
 // and mirrors into the knob and the EQ curve widget.
 func TestPatchEditorEFXEnumDropdowns(t *testing.T) {
 	p, out := newTestEditor()
-	// STEREO-EQ PRM5 P1 FREQ: 17 frequency options -> dropdown
+	// issue #45: STEREO-EQ PRM5 P1 FREQ / PRM8 P2 FREQ: 17 frequency
+	// options -> knobs with the frequency name in the readout; the knob
+	// sends the wire value (option index) and mirrors into the EQ curve
 	p.applyEFXType(efxTypeStereoEQ)
 	key := commonKey("efxprm5")
-	if !p.efxSlotIsDropdown(key) {
-		t.Fatal("STEREO-EQ PRM5 P1 FREQ should be a dropdown (17 options)")
+	if p.efxSlotIsDropdown(key) || p.efxSlotIsSwitch(key) {
+		t.Fatal("STEREO-EQ PRM5 P1 FREQ should be a knob (issue #45)")
 	}
-	dd := p.efxPrmDD[key]
-	if dd.Title != "P1 FREQ" || len(dd.Options) != 17 || dd.Options[10] != "2000" {
-		t.Errorf("P1 FREQ dropdown = title %q %d options [10]=%q, want P1 FREQ 17 options [10]=2000", dd.Title, len(dd.Options), dd.Options[10])
+	k := p.knobs[key]
+	if k.Title != "P1 FREQ" {
+		t.Errorf("P1 FREQ knob title = %q, want P1 FREQ", k.Title)
 	}
-	dd.OnChange(10)
+	k.OnChange(10)
 	if n := len(*out); n == 0 || (*out)[n-1].key != key || (*out)[n-1].value != 10 {
-		t.Errorf("send after dropdown change = %v, want [%s 10]", *out, key)
+		t.Errorf("send after knob change = %v, want [%s 10]", *out, key)
 	}
 	if x, _ := p.eq.Point(1); x != 10 {
-		t.Errorf("eq P1 x after dropdown change = %d, want 10", x)
-	}
-	if got := p.knobs[key].Value(); got != 10 {
-		t.Errorf("hidden knob after dropdown change = %d, want 10", got)
+		t.Errorf("eq P1 x after knob change = %d, want 10", x)
 	}
 	p.applyParam(key, 12)
-	if dd.Value() != 12 {
-		t.Errorf("dropdown after applyParam(12) = %d", dd.Value())
+	if got := k.Display(); got != "3150" {
+		t.Errorf("P1 FREQ knob after applyParam(12) = %q, want 3150", got)
 	}
 	if x, _ := p.eq.Point(1); x != 12 {
 		t.Errorf("eq P1 x after applyParam(12) = %d, want 12", x)
+	}
+	if key = commonKey("efxprm8"); p.efxSlotIsDropdown(key) {
+		t.Error("STEREO-EQ PRM8 P2 FREQ should be a knob (issue #45)")
 	}
 	// OVERDRIVE PRM5 AMP TYPE: 4 options but "BUILT-IN" is 8 chars -> dropdown
 	p.applyEFXType(1)
@@ -1016,6 +1019,19 @@ func TestPatchEditorValueNames(t *testing.T) {
 	ec.Set(6)
 	if got := ec.Display(); got != "7" {
 		t.Errorf("envcurve display at 6 = %q, want 7", got)
+	}
+	// issue #45: chorus output routing -> knob; "MIX+REV" (7 chars) shrinks
+	// in the readout
+	co := p.knobs["patch/temp/common/chorusout"]
+	if co == nil {
+		t.Fatal("chorusout should be a knob (knobWithNames, issue #45)")
+	}
+	if _, ok := p.dds["patch/temp/common/chorusout"]; ok {
+		t.Error("chorusout should not be a dropdown anymore (issue #45)")
+	}
+	co.Set(2)
+	if got := co.Display(); got != "MIX+REV" {
+		t.Errorf("chorusout display at 2 = %q, want MIX+REV", got)
 	}
 	// short names in a short list -> knob with name readout: LFO1 SYNC, CLOCK at 1
 	sk := p.knobs["patch/temp/tone/1/lfo1/sync"]

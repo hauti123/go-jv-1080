@@ -540,10 +540,12 @@ func namesUseDropdown(names []string) bool {
 // instead — e.g. the reverb HF damp (unit Hz below the knob), the key range
 // note selectors, FXM depth and the controller destinations. Per-tone
 // keys use the tone/1 template. Issue #45 adds the LFO wave selectors, the
-// TVA bias point and envelope curve and the TVF velocity curve.
+// TVA bias point and envelope curve, the TVF velocity curve and the chorus
+// output routing (MIX/REV/MIX+REV — the readout shrinks for "MIX+REV").
 var knobWithNames = func() map[string]bool {
 	m := map[string]bool{
 		"patch/temp/common/hfdamp":      true,
+		"patch/temp/common/chorusout":   true,
 		"patch/temp/tone/1/keylower":    true,
 		"patch/temp/tone/1/keyupper":    true,
 		"patch/temp/tone/1/fxmdepth":    true,
@@ -709,8 +711,9 @@ func (p *patchEditor) efxSlotIsSwitch(key string) bool {
 // efxSlotKnobNames are the EFX parameter names whose enum slots render as
 // a knob instead of a dropdown even when their options would normally
 // force one (issue #45): the acceleration slots (0-15), the HF damp
-// slots (200 Hz..8 kHz/BYPASS) and the HEXA-CHORUS deviation slots
-// (DLY DEV/PAN DEV, 0-20) read naturally as a knob turn with the
+// slots (200 Hz..8 kHz/BYPASS), the HEXA-CHORUS deviation slots
+// (DLY DEV/PAN DEV, 0-20) and the STEREO-EQ peaking frequency slots
+// (P1/P2 FREQ, 200 Hz..8 kHz) read naturally as a knob turn with the
 // option name in the readout.
 var efxSlotKnobNames = map[string]bool{
 	"ACCEL":         true,
@@ -720,6 +723,8 @@ var efxSlotKnobNames = map[string]bool{
 	"DELAY HF DAMP": true,
 	"DLY DEV":       true,
 	"PAN DEV":       true,
+	"P1 FREQ":       true,
+	"P2 FREQ":       true,
 }
 
 // efxSlotIsDropdown reports whether the efxprm key currently renders as a
