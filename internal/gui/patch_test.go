@@ -944,6 +944,16 @@ func TestPatchEditorEFXEnumDropdowns(t *testing.T) {
 			t.Errorf("ROTARY %s (LOW/HI ACCL) should be a knob (issue #45)", k)
 		}
 	}
+	p.applyEFXType(10) // HEXA-CHORUS: PRM4 DLY DEV, PRM6 PAN DEV
+	for _, k := range []string{commonKey("efxprm4"), commonKey("efxprm6")} {
+		if p.efxSlotIsDropdown(k) {
+			t.Errorf("HEXA-CHORUS %s (DLY/PAN DEV) should be a knob (issue #45)", k)
+		}
+	}
+	p.applyParam(commonKey("efxprm4"), 20)
+	if got := p.knobs[commonKey("efxprm4")].Display(); got != "20" {
+		t.Errorf("DLY DEV knob display at 20 = %q, want 20", got)
+	}
 }
 
 // TestPatchEditorValueNames pins that parameters with known value names

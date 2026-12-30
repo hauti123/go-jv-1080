@@ -708,8 +708,9 @@ func (p *patchEditor) efxSlotIsSwitch(key string) bool {
 
 // efxSlotKnobNames are the EFX parameter names whose enum slots render as
 // a knob instead of a dropdown even when their options would normally
-// force one (issue #45): the acceleration slots (0-15) and the HF damp
-// slots (200 Hz..8 kHz/BYPASS) read naturally as a knob turn with the
+// force one (issue #45): the acceleration slots (0-15), the HF damp
+// slots (200 Hz..8 kHz/BYPASS) and the HEXA-CHORUS deviation slots
+// (DLY DEV/PAN DEV, 0-20) read naturally as a knob turn with the
 // option name in the readout.
 var efxSlotKnobNames = map[string]bool{
 	"ACCEL":         true,
@@ -717,6 +718,8 @@ var efxSlotKnobNames = map[string]bool{
 	"HI ACCL":       true,
 	"HF DAMP":       true,
 	"DELAY HF DAMP": true,
+	"DLY DEV":       true,
+	"PAN DEV":       true,
 }
 
 // efxSlotIsDropdown reports whether the efxprm key currently renders as a
