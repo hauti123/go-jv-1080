@@ -5,6 +5,9 @@ package message
 
 import (
 	"errors"
+	"fmt"
+	"strconv"
+	"strings"
 )
 
 const (
@@ -25,6 +28,24 @@ const (
 	CommandRQ1 = 0x11 // Data Request 1
 	CommandDT1 = 0x12 // Data Set 1
 )
+
+// ParseDeviceID parses a synth device ID given as a decimal number ("16")
+// or a hex number with 0x prefix ("0x10"), the same convention as the
+// CLI's parameter values. The result is the device ID byte on the wire
+// (0x10 = unit 17, the factory default, see DefaultDeviceID).
+func ParseDeviceID(s string) (uint8, error) {
+	digits := s
+	base := 10
+	if strings.HasPrefix(s, "0x") || strings.HasPrefix(s, "0X") {
+		digits = s[2:]
+		base = 16
+	}
+	v, err := strconv.ParseUint(digits, base, 8)
+	if err != nil {
+		return 0, fmt.Errorf("invalid synth device ID %q (want decimal or 0x-prefixed hex): %w", s, err)
+	}
+	return uint8(v), nil
+}
 
 // ErrShortMessage is returned when a byte stream is too short to hold the
 // message it is parsed into.
