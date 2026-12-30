@@ -279,7 +279,9 @@ func TestAppSendUpdatesScreenAndMixer(t *testing.T) {
 }
 
 // TestMixerFaderMouseDrag drags the tone 1 level fader with the mouse:
-// press near the top (high value), move to the bottom (minimum), release.
+// press near the top, move past the click slop (high value), move to the
+// bottom (minimum), release. Since issue #46 a press alone no longer
+// jumps the value — a click without drag opens the value editor instead.
 func TestMixerFaderMouseDrag(t *testing.T) {
 	th := widget.DefaultTheme()
 	var sent []sentParam
@@ -289,16 +291,22 @@ func TestMixerFaderMouseDrag(t *testing.T) {
 	// tone 1 vertical fader: x = 9+(138-48)/2 = 54, y = 9+27+3 = 39,
 	// size 48x84; groove spans local y = 3..81
 	tm := time.Second
-	// press near the top -> high value
+	// press near the top -> no jump yet (click would open the editor)
 	r.Queue(pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: f32.Pt(78, 43), PointerID: 1, Time: tm})
 	mixerFrame(r, m, &th, 900, 300)
+	if v := m.tones[0].level.Value(); v != 0 {
+		t.Fatalf("after press: fader = %d, want 0 (no jump on press)", v)
+	}
+	// move past the click slop near the top -> high value
+	r.Queue(pointer.Event{Kind: pointer.Move, Buttons: pointer.ButtonPrimary, Position: f32.Pt(78, 50), PointerID: 1, Time: tm + time.Millisecond})
+	mixerFrame(r, m, &th, 900, 300)
 	if v := m.tones[0].level.Value(); v < 100 {
-		t.Fatalf("after press near top: fader = %d, want >= 100", v)
+		t.Fatalf("after drag near top: fader = %d, want >= 100", v)
 	}
 	// drag to the bottom -> minimum
-	r.Queue(pointer.Event{Kind: pointer.Move, Buttons: pointer.ButtonPrimary, Position: f32.Pt(78, 120), PointerID: 1, Time: tm + time.Millisecond})
+	r.Queue(pointer.Event{Kind: pointer.Move, Buttons: pointer.ButtonPrimary, Position: f32.Pt(78, 120), PointerID: 1, Time: tm + 2*time.Millisecond})
 	mixerFrame(r, m, &th, 900, 300)
-	r.Queue(pointer.Event{Kind: pointer.Release, Position: f32.Pt(78, 120), PointerID: 1, Time: tm + 2*time.Millisecond})
+	r.Queue(pointer.Event{Kind: pointer.Release, Position: f32.Pt(78, 120), PointerID: 1, Time: tm + 3*time.Millisecond})
 	mixerFrame(r, m, &th, 900, 300)
 	if v := m.tones[0].level.Value(); v != 0 {
 		t.Fatalf("after drag to bottom: fader = %d, want 0", v)

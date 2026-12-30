@@ -53,6 +53,11 @@ func NewTextField(title, key string, maxLen int) *TextField {
 		SingleLine: true,
 		Submit:     true,
 		Filter:     nameCharset,
+		// MaxLen is enforced by the editor itself: over-long input is
+		// rejected at the insert point and the caret stays put, instead
+		// of truncating afterwards (which reset the caret to 0 and let
+		// new chars push the existing ones out to the right).
+		MaxLen: maxLen,
 	}
 	return t
 }
@@ -64,9 +69,18 @@ func (t *TextField) Text() string { return t.editor.Text() }
 func (t *TextField) HasFocus(gtx layout.Context) bool { return gtx.Focused(&t.editor) }
 
 // Set sets the text programmatically. It does not call OnChange.
+// Setting the text the field already shows is a no-op: it must not
+// touch the editor, because SetText resets the caret to the beginning —
+// the app echoes every change back through send → applyParam → Set on
+// each keystroke, and resetting the caret there would break typing
+// (entered text comes out reversed with the caret stuck at the left).
 func (t *TextField) Set(s string) {
 	if t.MaxLen > 0 && len(s) > t.MaxLen {
 		s = s[:t.MaxLen]
+	}
+	if t.editor.Text() == s {
+		t.last = s
+		return
 	}
 	t.editor.SetText(s)
 	t.last = t.editor.Text()
@@ -83,7 +97,10 @@ func (t *TextField) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	gtx.Constraints = layout.Exact(image.Pt(w, total))
 
 	// drain editor events first so changes are detected before the
-	// editor layout consumes them
+	// editor layout consumes them; the editor's own MaxLen keeps the
+	// text within the limit, so no truncation is needed here (truncating
+	// afterwards reset the caret to 0 and let new chars push the
+	// existing ones out to the right)
 	for {
 		ev, ok := t.editor.Update(gtx)
 		if !ok {
@@ -91,10 +108,6 @@ func (t *TextField) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 		}
 		if _, isChange := ev.(widget.ChangeEvent); isChange {
 			s := t.editor.Text()
-			if t.MaxLen > 0 && len(s) > t.MaxLen {
-				s = s[:t.MaxLen]
-				t.editor.SetText(s)
-			}
 			if s != t.last {
 				t.last = s
 				if t.OnChange != nil {

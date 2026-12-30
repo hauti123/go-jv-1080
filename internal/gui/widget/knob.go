@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"gioui.org/f32"
@@ -47,7 +48,9 @@ const (
 //
 // Interaction (same as gui-proto): drag up/down or left/right to dial,
 // mouse wheel for steps, Shift = fine, double-click resets to zero (the
-// center for pan/bipolar knobs).
+// center for pan/bipolar knobs). A click without drag opens an inline
+// editor in place of the LED readout to type a value directly (Enter
+// commits, Esc cancels), and Ctrl+mouse wheel steps by ten (issue #46).
 type Knob struct {
 	Style KnobStyle
 	Title string // mandatory, written below the scale
@@ -63,14 +66,19 @@ type Knob struct {
 	value int
 
 	dragging  bool
+	dragged   bool // drag moved beyond clickSlopPx (else it is a click)
 	pointerID pointer.ID
 	start     f32.Point
 	startVal  int
 	lastPress time.Duration
 
+	// edit is the inline value editor (issue #46): a click without drag
+	// opens it in place of the LED readout.
+	edit valueEditor
+
 	// OnChange is called with the new value whenever the user changes it
-	// by dragging, scrolling or double-click reset. It is not called for
-	// programmatic Set calls.
+	// by dragging, scrolling, double-click reset or inline value entry.
+	// It is not called for programmatic Set calls.
 	OnChange func(v int)
 }
 
@@ -205,13 +213,22 @@ func (k *Knob) LayoutSize(gtx layout.Context, th *Theme, sizeDp int) layout.Dime
 	total := size + gtx.Dp(titleDp)
 	gtx.Constraints = layout.Exact(image.Pt(size, total))
 
-	// declare the knob's tag at its clip area, then drain its events
+	k.processEvents(gtx, size, total)
+	k.draw(gtx, th, float64(size))
+
+	// Declare the knob's tag after drawing so it stays on top of its
+	// inline value editor: clicks anywhere on the knob reach the knob
+	// (cancel/drag/double-click), not the editor.
 	cs := clip.Rect{Max: image.Pt(size, total)}.Push(gtx.Ops)
 	event.Op(gtx.Ops, k)
 	cs.Pop()
-	k.processEvents(gtx)
 
-	k.draw(gtx, th, float64(size))
+	// while the inline editor is open, a deferred window-wide catcher
+	// above all other widgets closes the editor on outside clicks
+	if k.edit.active {
+		deferOutsideClickCatcher(gtx, k)
+	}
+
 	return layout.Dimensions{Size: image.Pt(size, total)}
 }
 
@@ -220,8 +237,11 @@ const dblClick = 400 * time.Millisecond
 // scrollAll is a wide scroll range so any wheel amount is delivered.
 var scrollAll = pointer.ScrollRange{Min: -(1 << 20), Max: 1 << 20}
 
-// processEvents handles drag / scroll / double-click like gui-proto.
-func (k *Knob) processEvents(gtx layout.Context) {
+// processEvents handles drag / scroll / click / double-click like
+// gui-proto, plus the inline value editor of issue #46. w and h are the
+// widget rect used to tell inside presses from outside ones caught by
+// the deferred outside-click catcher.
+func (k *Knob) processEvents(gtx layout.Context, w, h int) {
 	for {
 		ev, ok := gtx.Event(pointer.Filter{
 			Target:  k,
@@ -241,10 +261,30 @@ func (k *Knob) processEvents(gtx layout.Context) {
 			if e.Buttons != pointer.ButtonPrimary {
 				continue
 			}
+			if k.edit.active && !inWidgetRect(e.Position, w, h) {
+				// outside click via the deferred catcher: close the
+				// editor and discard the entered text
+				k.edit.cancel()
+				continue
+			}
+			if k.edit.active {
+				// Press while the inline editor is open: a second press
+				// within the double-click window resets the value (and
+				// closes the editor); any other press cancels editing
+				// and starts a normal drag.
+				if e.Time-k.lastPress < dblClick {
+					k.edit.cancel()
+					k.set(0)
+					k.lastPress = e.Time
+					continue
+				}
+				k.edit.cancel()
+			}
 			if e.Time-k.lastPress < dblClick {
 				k.set(0) // double-click resets to zero (center for pan/bipolar)
 			} else {
 				k.dragging = true
+				k.dragged = false
 				k.pointerID = e.PointerID
 				k.start = e.Position
 				k.startVal = k.value
@@ -255,6 +295,15 @@ func (k *Knob) processEvents(gtx layout.Context) {
 			if !k.dragging || e.PointerID != k.pointerID {
 				continue
 			}
+			dx := e.Position.X - k.start.X
+			dy := e.Position.Y - k.start.Y
+			if !k.dragged {
+				// dead zone: small movements still count as a click
+				if math.Abs(float64(dx)) < clickSlopPx && math.Abs(float64(dy)) < clickSlopPx {
+					continue
+				}
+				k.dragged = true
+			}
 			span := k.Max - k.Min
 			if span <= 0 {
 				continue
@@ -263,24 +312,45 @@ func (k *Knob) processEvents(gtx layout.Context) {
 			if e.Modifiers&key.ModShift != 0 {
 				sens /= 4 // fine
 			}
-			dx := e.Position.X - k.start.X
-			dy := e.Position.Y - k.start.Y
 			k.set(k.startVal + int(math.Round(float64(dx-dy)*sens))) // up OR right increases
-		case pointer.Release, pointer.Cancel:
-			k.dragging = false
-		case pointer.Scroll:
-			// one wheel notch is ~120; Scroll.Y is negative scrolling up
-			n := int(math.Round(float64(-e.Scroll.Y) / 120))
-			if n == 0 {
-				if e.Scroll.Y < 0 {
-					n = 1
-				} else if e.Scroll.Y > 0 {
-					n = -1
-				}
+		case pointer.Release:
+			if k.dragging && e.PointerID == k.pointerID && !k.dragged {
+				k.openEditor(gtx) // click without drag: enter value
 			}
-			k.set(k.value + n)
+			k.dragging = false
+			k.dragged = false
+		case pointer.Cancel:
+			k.dragging = false
+			k.dragged = false
+		case pointer.Scroll:
+			if k.edit.active {
+				continue // the wheel does not change the value while entering
+			}
+			k.set(k.value + scrollDelta(e.Scroll.Y, e.Modifiers))
 		}
 	}
+	// inline value editor (issue #46): drains key events every frame
+	// while active and applies committed values
+	if val, committed, _ := k.edit.update(gtx); committed {
+		k.set(val)
+	}
+}
+
+// openEditor opens the inline value editor (issue #46: click to enter
+// value). The editor works in numeric UI units: it is pre-filled with
+// the displayed value when that round-trips through the parser (plain
+// numbers, pan L/C/R forms); knobs with a custom Format that renders
+// something non-numeric (value names, dB) fall back to the raw value.
+func (k *Knob) openEditor(gtx layout.Context) {
+	filter, parse := "0123456789+-", parseIntValue
+	if k.Style == KnobPan {
+		filter, parse = "0123456789+-LRClrc", parsePanValue
+	}
+	text := k.formatValue()
+	if v, ok := parse(strings.TrimSpace(text)); !ok || v != k.value {
+		text = strconv.Itoa(k.value)
+	}
+	k.edit.begin(gtx, text, filter, parse)
 }
 
 // set clamps and applies a new value and reports it through OnChange.
@@ -330,13 +400,20 @@ func (k *Knob) draw(gtx layout.Context, th *Theme, size float64) {
 	fillCircleGradient(gtx, cx, cy, size*0.207, rgb(0x5D5C60), rgb(0x0C0B0E))
 	strokeCircle(gtx, cx, cy, size*0.207, 1.5, rgb(0x000000))
 
-	// value as dot-matrix LED readout in the center of the cap
-	val := k.formatValue()
-	cell := gtx.Dp(FontCellDp)
-	vsz := PixelTextSize(val, cell)
-	Offset(gtx, int(cx)-vsz.X/2, int(cy)-vsz.Y/2, func() {
-		DrawPixelText(gtx, val, cell)
-	})
+	// value as dot-matrix LED readout in the center of the cap; while
+	// entering a value (issue #46) the inline editor replaces it
+	if k.edit.active {
+		ew, eh := k.edit.boxWidth(gtx), gtx.Dp(14)
+		x0, y0 := int(cx)-ew/2, int(cy)-eh/2
+		k.edit.layout(gtx, th, image.Rect(x0, y0, x0+ew, y0+eh))
+	} else {
+		val := k.formatValue()
+		cell := gtx.Dp(FontCellDp)
+		vsz := PixelTextSize(val, cell)
+		Offset(gtx, int(cx)-vsz.X/2, int(cy)-vsz.Y/2, func() {
+			DrawPixelText(gtx, val, cell)
+		})
+	}
 
 	// optional unit in the free space directly below the knob (bottom gap),
 	// horizontally centered between the left and right scale-end ticks
