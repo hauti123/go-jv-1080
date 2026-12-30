@@ -409,6 +409,12 @@ func (k *Knob) draw(gtx layout.Context, th *Theme, size float64) {
 	} else {
 		val := k.formatValue()
 		cell := gtx.Dp(FontCellDp)
+		// issue #45: shrink the readout cell when the text is wider than
+		// the 5-character reference width (e.g. the HF DAMP option
+		// "BYPASS"); shorter texts render unchanged
+		if maxW := PixelTextSize("00000", cell).X; PixelTextSize(val, cell).X > maxW {
+			cell = fitCell(gtx, val, maxW)
+		}
 		vsz := PixelTextSize(val, cell)
 		Offset(gtx, int(cx)-vsz.X/2, int(cy)-vsz.Y/2, func() {
 			DrawPixelText(gtx, val, cell)
