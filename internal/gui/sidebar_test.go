@@ -2,12 +2,14 @@ package gui
 
 import (
 	"image"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"gioui.org/f32"
 	"gioui.org/io/input"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -146,6 +148,57 @@ func TestSidebarRowLabels(t *testing.T) {
 	})
 }
 
+func TestSidebarFilterMatchesFullRowLabel(t *testing.T) {
+	s, _, _, _ := newTestSidebar()
+	s.SetName(sidebarPatch, 0, 5, "MY BASS")
+	s.SetName(sidebarPatch, 0, 6, "Bass Two")
+	s.SetName(sidebarPatch, 0, 7, "OTHER")
+
+	for _, tc := range []struct {
+		query string
+		want  []int
+	}{
+		{query: "bass", want: []int{5, 6}},    // case-insensitive name match
+		{query: "005", want: []int{5}},        // number match
+		{query: "005 my", want: []int{5}},     // full row label, across number and name
+		{query: "006 BASS", want: []int{6}},   // case-insensitive full label
+		{query: "my 005", want: []int{}},      // contains, not separate tokens
+		{query: "not present", want: []int{}}, // no matches
+	} {
+		s.search.Set(tc.query)
+		if got := s.filteredEntries(); !slices.Equal(got, tc.want) {
+			t.Errorf("filteredEntries(%q) = %v, want %v", tc.query, got, tc.want)
+		}
+	}
+	s.search.Set("")
+	if got := len(s.filteredEntries()); got != jv1080.PatchCount {
+		t.Errorf("empty query shows %d entries, want %d", got, jv1080.PatchCount)
+	}
+}
+
+func TestSidebarFilterBothKindsAndClearOnSwitch(t *testing.T) {
+	s, _, _, _ := newTestSidebar()
+	s.SetName(sidebarPatch, 0, 5, "MY BASS")
+	s.SetName(sidebarPerformance, 0, 3, "LIVE SET")
+
+	s.search.Set("bass")
+	if got := s.filteredEntries(); !slices.Equal(got, []int{5}) {
+		t.Errorf("patch filter = %v, want [5]", got)
+	}
+	s.setKind(sidebarPerformance)
+	if got := s.search.Text(); got != "" {
+		t.Errorf("query after kind switch = %q, want empty", got)
+	}
+	s.search.Set("003 live")
+	if got := s.filteredEntries(); !slices.Equal(got, []int{3}) {
+		t.Errorf("performance filter = %v, want [3]", got)
+	}
+	s.setGroup(1)
+	if got := s.search.Text(); got != "" {
+		t.Errorf("query after group switch = %q, want empty", got)
+	}
+}
+
 func TestSidebarGroupSwitch(t *testing.T) {
 	s, _, _, _ := newTestSidebar()
 	var shown []int
@@ -196,6 +249,11 @@ func sidebarFrame(r *input.Router, s *sidebar, th *widget.Theme, w, h int) {
 	r.Frame(ops)
 }
 
+const (
+	sidebarSearchCenterY   = 89  // tabs/groups 72 + search inset 6 + half of 22
+	sidebarFirstRowCenterY = 114 // list starts at 106; first 16 px row center
+)
+
 // click queues a press+release pair at (x, y) — one click — and a second
 // pair within the double-click duration — a double click when combined.
 func click(r *input.Router, x, y float32, t0 time.Duration) {
@@ -209,10 +267,9 @@ func TestSidebarDoubleClickSelects(t *testing.T) {
 	s, kinds, groups, numbers := newTestSidebar()
 
 	sidebarFrame(r, s, &th, 300, 400) // register the row tags
-	// first list row: tabs 24 + two group rows 24 each + inset 6 -> y0 = 78,
-	// row height 16, so the center of row 1 is (100, 86)
-	click(r, 100, 86, time.Second)      // single click: no selection
-	click(r, 100, 86, time.Second+50*time.Millisecond) // second click within 200 ms: double click
+	// The search field sits above the list; the first row center is y=114.
+	click(r, 100, sidebarFirstRowCenterY, time.Second)                     // single click: no selection
+	click(r, 100, sidebarFirstRowCenterY, time.Second+50*time.Millisecond) // second click: double click
 	sidebarFrame(r, s, &th, 300, 400)
 
 	if len(*kinds) != 1 || (*kinds)[0] != sidebarPatch || (*groups)[0] != 0 || (*numbers)[0] != 1 {
@@ -224,7 +281,7 @@ func TestSidebarDoubleClickSelects(t *testing.T) {
 
 	// a single click alone does not select
 	*kinds, *groups, *numbers = nil, nil, nil
-	click(r, 100, 86+16, time.Second+2*time.Second) // row 2, long after the last click
+	click(r, 100, sidebarFirstRowCenterY+16, time.Second+2*time.Second) // row 2, long after the last click
 	sidebarFrame(r, s, &th, 300, 400)
 	if len(*numbers) != 0 {
 		t.Errorf("single click selected %v, want none", *numbers)
@@ -238,8 +295,8 @@ func TestSidebarDoubleClickWindow(t *testing.T) {
 	th := widget.DefaultTheme()
 	s, kinds, groups, numbers := newTestSidebar()
 	sidebarFrame(r, s, &th, 300, 400)
-	click(r, 100, 86, time.Second)
-	click(r, 100, 86, time.Second+400*time.Millisecond)
+	click(r, 100, sidebarFirstRowCenterY, time.Second)
+	click(r, 100, sidebarFirstRowCenterY, time.Second+400*time.Millisecond)
 	sidebarFrame(r, s, &th, 300, 400)
 	if len(*numbers) != 1 || (*numbers)[0] != 1 {
 		t.Errorf("double click 400 ms apart: OnSelect numbers = %v, want [1]", *numbers)
@@ -247,8 +304,8 @@ func TestSidebarDoubleClickWindow(t *testing.T) {
 
 	// presses 600 ms apart do not
 	*kinds, *groups, *numbers = nil, nil, nil
-	click(r, 100, 86+16, time.Second+2*time.Second)
-	click(r, 100, 86+16, time.Second+2*time.Second+600*time.Millisecond)
+	click(r, 100, sidebarFirstRowCenterY+16, time.Second+2*time.Second)
+	click(r, 100, sidebarFirstRowCenterY+16, time.Second+2*time.Second+600*time.Millisecond)
 	sidebarFrame(r, s, &th, 300, 400)
 	if len(*numbers) != 0 {
 		t.Errorf("clicks 600 ms apart selected %v, want none", *numbers)
@@ -256,13 +313,13 @@ func TestSidebarDoubleClickWindow(t *testing.T) {
 }
 
 func TestSidebarDoubleClickSelectsClickedRow(t *testing.T) {
-	// row n center y = 78 + (n-1)*16 + 8; click row 5 (y=150)
+	// row n center y = 106 + (n-1)*16 + 8; click row 5 (y=178)
 	r := new(input.Router)
 	th := widget.DefaultTheme()
 	s, _, _, numbers := newTestSidebar()
 	sidebarFrame(r, s, &th, 300, 400)
-	click(r, 100, 150, time.Second)
-	click(r, 100, 150, time.Second+100*time.Millisecond)
+	click(r, 100, sidebarFirstRowCenterY+4*16, time.Second)
+	click(r, 100, sidebarFirstRowCenterY+4*16, time.Second+100*time.Millisecond)
 	sidebarFrame(r, s, &th, 300, 400)
 	if len(*numbers) != 1 || (*numbers)[0] != 5 {
 		t.Errorf("double click on row 5: numbers = %v, want [5]", *numbers)
@@ -273,11 +330,77 @@ func TestSidebarDoubleClickSelectsClickedRow(t *testing.T) {
 	s.list.Position.First = 2
 	s.list.Position.Offset = 0
 	sidebarFrame(r, s, &th, 300, 400)
-	click(r, 100, 86, time.Second+2*time.Second)
-	click(r, 100, 86, time.Second+2*time.Second+100*time.Millisecond)
+	click(r, 100, sidebarFirstRowCenterY, time.Second+2*time.Second)
+	click(r, 100, sidebarFirstRowCenterY, time.Second+2*time.Second+100*time.Millisecond)
 	sidebarFrame(r, s, &th, 300, 400)
 	if len(*numbers) != 1 || (*numbers)[0] != 3 {
 		t.Errorf("double click on first visible row while scrolled: numbers = %v, want [3]", *numbers)
+	}
+}
+
+func TestSidebarDoubleClickFilteredRowUsesOriginalNumber(t *testing.T) {
+	r := new(input.Router)
+	th := widget.DefaultTheme()
+	s, _, _, numbers := newTestSidebar()
+	s.SetName(sidebarPatch, 0, 5, "MY BASS")
+	s.SetName(sidebarPatch, 0, 6, "Bass Two")
+	s.SetName(sidebarPatch, 0, 7, "OTHER")
+	s.search.Set("bass") // filtered rows are original entries 5 and 6
+
+	sidebarFrame(r, s, &th, 300, 400)
+	click(r, 100, sidebarFirstRowCenterY+16, time.Second)
+	click(r, 100, sidebarFirstRowCenterY+16, time.Second+100*time.Millisecond)
+	sidebarFrame(r, s, &th, 300, 400)
+	if len(*numbers) != 1 || (*numbers)[0] != 6 {
+		t.Errorf("double-click on second filtered row selected %v, want original entry 6", *numbers)
+	}
+}
+
+func TestSidebarEnterOpensSingleSearchResult(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		kind      sidebarKind
+		number    int
+		entryName string
+		query     string
+	}{
+		{name: "patch", kind: sidebarPatch, number: 5, entryName: "MY BASS", query: "005 my"},
+		{name: "performance", kind: sidebarPerformance, number: 3, entryName: "LIVE SET", query: "003 live"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := new(input.Router)
+			th := widget.DefaultTheme()
+			s, kinds, groups, numbers := newTestSidebar()
+			s.setKind(tc.kind)
+			s.SetName(tc.kind, 0, tc.number, tc.entryName)
+			s.search.Set(tc.query)
+
+			sidebarFrame(r, s, &th, 300, 400)
+			click(r, 100, sidebarSearchCenterY, time.Second) // focus search field
+			sidebarFrame(r, s, &th, 300, 400)
+			r.Queue(key.Event{Name: key.NameEnter, State: key.Press})
+			sidebarFrame(r, s, &th, 300, 400)
+
+			if len(*numbers) != 1 || len(*kinds) != 1 || len(*groups) != 1 {
+				t.Fatalf("OnSelect calls = kinds %v groups %v numbers %v, want one call", *kinds, *groups, *numbers)
+			}
+			if (*kinds)[0] != tc.kind || (*groups)[0] != 0 || (*numbers)[0] != tc.number {
+				t.Errorf("OnSelect = kind %v group %v number %v, want %v/0/%d", (*kinds)[0], (*groups)[0], (*numbers)[0], tc.kind, tc.number)
+			}
+		})
+	}
+}
+
+func TestSidebarSubmitIgnoresZeroAndMultipleResults(t *testing.T) {
+	s, _, _, numbers := newTestSidebar()
+	s.SetName(sidebarPatch, 0, 5, "MY BASS")
+	s.SetName(sidebarPatch, 0, 6, "Bass Two")
+	for _, query := range []string{"", "bass", "not present"} {
+		s.search.Set(query)
+		s.search.OnSubmit()
+	}
+	if len(*numbers) != 0 {
+		t.Errorf("Enter with empty, multiple, or zero results selected %v, want none", *numbers)
 	}
 }
 

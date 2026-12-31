@@ -69,7 +69,7 @@ func TestSidebarScrollbarMouseDrag(t *testing.T) {
 
 	frame()
 	frame()
-	const listTop = 78 // tabs 24 + two group rows 24 each + inset 6
+	const listTop = 106 // tabs/groups 72 + search inset 6 + field 22 + list inset 6
 	viewportSize := float32(400 - listTop)
 	total := float32(s.list.Position.Length)
 	travel, scrollRange := scrollbarTestMetrics(total, viewportSize)
