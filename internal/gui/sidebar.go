@@ -3,6 +3,7 @@ package gui
 import (
 	"fmt"
 	"image"
+	"strings"
 	"time"
 
 	"gioui.org/io/event"
@@ -101,6 +102,7 @@ type sidebar struct {
 
 	list    widget.ScrollList
 	listTag rowTag // event tag of the whole entry list (pass-through)
+	search  *widget.SearchField
 
 	// double-click detection: gesture.Click only counts presses within a
 	// hardcoded 200 ms, which is tighter than the OS double-click rate, so
@@ -142,12 +144,31 @@ func newSidebar(onSelect func(kind sidebarKind, group, number int)) *sidebar {
 		list:     widget.NewScrollList(layout.Vertical),
 		OnSelect: onSelect,
 	}
+	s.search = widget.NewSearchField("SEARCH")
+	s.search.OnChange = func(string) { s.resetList() }
+	s.search.OnSubmit = s.activateSingleSearchResult
 	s.tabs = widget.NewTabs([]string{sidebarPatch.String(), sidebarPerformance.String()})
 	s.tabs.OnSelect = func(i int) {
 		s.setKind(sidebarKind(i))
 	}
 	s.rebuildGroupTabs()
 	return s
+}
+
+// resetList restores the unscrolled list state and cancels any pending
+// double-click pair. It is called when the filter text changes.
+func (s *sidebar) resetList() {
+	s.list = widget.NewScrollList(layout.Vertical)
+	s.lastClickRow = 0
+	s.lastClickTime = 0
+}
+
+// resetListAndClearSearch also clears the query when the visible list changes.
+func (s *sidebar) resetListAndClearSearch() {
+	if s.search != nil {
+		s.search.Set("")
+	}
+	s.resetList()
 }
 
 // visibleGroups returns the indices into sidebarGroups of the groups whose
@@ -207,7 +228,7 @@ func (s *sidebar) rebuildGroupTabs() {
 	if !current && len(vis) > 0 {
 		s.group = vis[0]
 		s.selected = 0
-		s.list = widget.NewScrollList(layout.Vertical)
+		s.resetListAndClearSearch()
 		if s.OnShow != nil {
 			s.OnShow(s.kind, s.group)
 		}
@@ -292,7 +313,7 @@ func (s *sidebar) setKind(k sidebarKind) {
 	s.kind = k
 	s.tabs.Select(int(k))
 	s.selected = 0
-	s.list = widget.NewScrollList(layout.Vertical) // reset the scroll position
+	s.resetListAndClearSearch()
 	if s.OnShow != nil {
 		s.OnShow(s.kind, s.group)
 	}
@@ -316,7 +337,7 @@ func (s *sidebar) setGroup(g int) {
 	}
 	s.group = g
 	s.selected = 0
-	s.list = widget.NewScrollList(layout.Vertical)
+	s.resetListAndClearSearch()
 	s.syncGroupTabs()
 	if s.OnShow != nil {
 		s.OnShow(s.kind, s.group)
@@ -341,6 +362,9 @@ func (s *sidebar) syncGroupTabs() {
 // setSelected marks an entry as selected (after it was loaded) and switches
 // the tabs to its list, without triggering OnShow.
 func (s *sidebar) setSelected(kind sidebarKind, group, number int) {
+	if s.kind != kind || s.group != group {
+		s.resetListAndClearSearch()
+	}
 	s.kind = kind
 	s.tabs.Select(int(kind))
 	s.group = group
@@ -399,8 +423,39 @@ func (s *sidebar) rowLabel(kind sidebarKind, group, number int) string {
 	return label
 }
 
-// Layout lays out the tab bar, the two group subtab rows and the scrollable
-// entry list.
+// filteredEntries returns the original 1-based entry numbers visible under
+// the current search query. Matching is a case-insensitive substring test on
+// the complete row label, so both the number and the name are searchable.
+func (s *sidebar) filteredEntries() []int {
+	count := s.entryCount()
+	query := ""
+	if s.search != nil {
+		query = strings.ToLower(s.search.Text())
+	}
+	entries := make([]int, 0, count)
+	for number := 1; number <= count; number++ {
+		label := strings.ToLower(s.rowLabel(s.kind, s.group, number))
+		if query == "" || strings.Contains(label, query) {
+			entries = append(entries, number)
+		}
+	}
+	return entries
+}
+
+// activateSingleSearchResult opens the only visible entry when Enter is
+// pressed in the search field. Zero or multiple matches do nothing.
+func (s *sidebar) activateSingleSearchResult() {
+	if s.search == nil || s.search.Text() == "" {
+		return
+	}
+	entries := s.filteredEntries()
+	if len(entries) == 1 {
+		s.activate(s.kind, s.group, entries[0])
+	}
+}
+
+// Layout lays out the tab bar, the two group subtab rows, the search field
+// and the scrollable entry list.
 func (s *sidebar) Layout(gtx layout.Context, th *widget.Theme) layout.Dimensions {
 	w := gtx.Dp(sidebarWidthDp)
 	if max := gtx.Constraints.Max.X; w > max && max > 0 {
@@ -419,6 +474,11 @@ func (s *sidebar) Layout(gtx layout.Context, th *widget.Theme) layout.Dimensions
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return s.layoutGroupHeader(gtx, th, w)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return s.search.Layout(gtx, th)
+			})
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -445,25 +505,23 @@ func (s *sidebar) layoutGroupHeader(gtx layout.Context, th *widget.Theme, w int)
 	return layout.Dimensions{Size: image.Pt(w, h)}
 }
 
-// layoutList lays out the entries of the current group in a scrollable
-// list.
-// layoutList lays out the entries of the current group in a scrollable list
-// and handles double-clicks on rows. The whole list has one pass-through
-// event tag (per-row tags inside a layout.List do not get distinct hit
-// areas in Gio, so every press would land on the first row); the clicked
-// row is computed from the press position and the list's scroll offset.
-// Two primary presses on the same row within doubleClickWindow select the
-// entry and report it through OnSelect.
+// layoutList lays out the filtered entries of the current group in a
+// scrollable list and handles double-clicks on rows. The whole list has one
+// pass-through event tag (per-row tags inside a layout.List do not get
+// distinct hit areas in Gio, so every press would land on the first row);
+// the clicked row is computed from the press position and the list's scroll
+// offset, then mapped back to its original entry number. Two primary presses
+// on the same entry within doubleClickWindow report it through OnSelect.
 func (s *sidebar) layoutList(gtx layout.Context, th *widget.Theme, w int) layout.Dimensions {
-	n := s.entryCount()
+	entries := s.filteredEntries()
 	barW := gtx.Dp(widget.ScrollbarWidthDp)
 	listW := max(0, w-barW)
-	dims := s.list.Layout(gtx, th, n, func(gtx layout.Context, i int) layout.Dimensions {
+	dims := s.list.Layout(gtx, th, len(entries), func(gtx layout.Context, i int) layout.Dimensions {
 		rowW := gtx.Constraints.Max.X
 		if rowW <= 0 || rowW > listW {
 			rowW = listW
 		}
-		return s.layoutRow(gtx, th, rowW, i+1)
+		return s.layoutRow(gtx, th, rowW, entries[i])
 	})
 	rh := gtx.Dp(sidebarRowDp)
 	// pass-through tag over the list viewport, excluding the scrollbar so
@@ -485,10 +543,11 @@ func (s *sidebar) layoutList(gtx layout.Context, th *widget.Theme, w int) layout
 		if !ok || e.Kind != pointer.Press || e.Buttons != pointer.ButtonPrimary {
 			continue
 		}
-		number := s.list.Position.First + (int(e.Position.Y)+s.list.Position.Offset)/rh + 1
-		if number < 1 || number > n {
+		row := s.list.Position.First + (int(e.Position.Y)+s.list.Position.Offset)/rh
+		if row < 0 || row >= len(entries) {
 			continue
 		}
+		number := entries[row]
 		if s.lastClickRow == number && e.Time-s.lastClickTime < doubleClickWindow {
 			s.lastClickRow = 0 // consumed: a third press starts a new pair
 			s.activate(s.kind, s.group, number)
