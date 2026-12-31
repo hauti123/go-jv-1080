@@ -72,11 +72,36 @@ func TestSidebarStructure(t *testing.T) {
 	if n := s.entryCount(); n != jv1080.PerformanceCount {
 		t.Errorf("performance entry count = %d, want %d", n, jv1080.PerformanceCount)
 	}
-	// expansion boards hold 256 patches
+	// XP-A holds the 256-patch SR-JV80-12 (see newTestSidebar)
 	s.setKind(sidebarPatch)
 	s.setGroup(7) // XP-A
 	if n := s.entryCount(); n != jv1080.ExpansionPatchCount {
 		t.Errorf("expansion patch entry count = %d, want %d", n, jv1080.ExpansionPatchCount)
+	}
+	s.setGroup(0)
+}
+
+func TestSidebarExpansionEntryCount(t *testing.T) {
+	s, _, _, _ := newTestSidebar()
+	// XP-A holds the 255-patch SR-JV80-08, XP-C the 256-patch SR-JV80-12,
+	// XP-B a board without a transcribed patch list.
+	s.SetExpansionBoards(map[jv1080.Bank]string{
+		jv1080.BankExpA: "SR-JV80-08",
+		jv1080.BankExpB: "SR-JV80-04",
+		jv1080.BankExpC: "SR-JV80-12",
+		jv1080.BankExpD: "SR-JV80-16",
+	})
+	s.setGroup(7) // XP-A
+	if n := s.entryCount(); n != 255 {
+		t.Errorf("XP-A (SR-JV80-08) entry count = %d, want 255", n)
+	}
+	s.setGroup(9) // XP-C
+	if n := s.entryCount(); n != jv1080.ExpansionPatchCount {
+		t.Errorf("XP-C (SR-JV80-12) entry count = %d, want %d", n, jv1080.ExpansionPatchCount)
+	}
+	s.setGroup(8) // XP-B, no transcribed patch list
+	if n := s.entryCount(); n != jv1080.ExpansionPatchCount {
+		t.Errorf("XP-B (SR-JV80-04) entry count = %d, want %d", n, jv1080.ExpansionPatchCount)
 	}
 	s.setGroup(0)
 }

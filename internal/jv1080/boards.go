@@ -10,14 +10,17 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// ExpansionPatchCount is the number of patches per SR-JV80 expansion
-// board. Each board holds 256 patches, selected in two halves of 128 via
-// bank select LSB 0/1 (see the bank select table in doc/jv-1080-midi.md).
+// ExpansionPatchCount is the number of patch slots per SR-JV80 expansion
+// board bank: 256 slots, selected in two halves of 128 via bank select
+// LSB 0/1 (see the bank select table in doc/jv-1080-midi.md). A board may
+// hold fewer patches than slots (the SR-JV80-08 has 255 patches, verified
+// on the device); this count is the upper bound and the fallback for boards
+// whose patch list has not been transcribed.
 const ExpansionPatchCount = 256
 
 // ExpansionBoard describes an SR-JV80 expansion board: the model string,
 // the collection name and — once transcribed from Roland's patch listing —
-// the 256 patch names (index 0 = patch 001). The patch contents of a
+// the patch names (index 0 = patch 001). The patch contents of a
 // board are fixed (they only change when a different board is installed),
 // so the patch lists of the expansion slots are static data selected by
 // the board configuration instead of being read from the device.
@@ -29,7 +32,7 @@ const ExpansionPatchCount = 256
 type ExpansionBoard struct {
 	Model   string
 	Name    string
-	Patches []string // len ExpansionPatchCount when known, nil otherwise
+	Patches []string // patch names (index 0 = patch 001), nil when not transcribed
 	Waves   []string // len 255 when transcribed, nil otherwise
 }
 
@@ -75,15 +78,27 @@ func BoardName(model string) (string, bool) {
 	return b.Name, ok
 }
 
-// BoardPatches returns the 256 patch names of an expansion board (index 0 =
+// BoardPatches returns the patch names of an expansion board (index 0 =
 // patch 001), or nil when the board is unknown or its patch list has not
-// been transcribed yet.
+// been transcribed yet. A board may hold fewer patches than
+// ExpansionPatchCount slots (the SR-JV80-08 has 255 patches).
 func BoardPatches(model string) []string {
 	b, ok := Board(model)
-	if !ok || len(b.Patches) != ExpansionPatchCount {
+	if !ok || len(b.Patches) == 0 {
 		return nil
 	}
 	return b.Patches
+}
+
+// BoardPatchCount returns the number of patches of the expansion board with
+// the given model: the length of its transcribed patch list, or
+// ExpansionPatchCount when the board is unknown or its patch list has not
+// been transcribed yet.
+func BoardPatchCount(model string) int {
+	if p := BoardPatches(model); p != nil {
+		return len(p)
+	}
+	return ExpansionPatchCount
 }
 
 // boardModelRe matches the board model format, e.g. "SR-JV80-12".

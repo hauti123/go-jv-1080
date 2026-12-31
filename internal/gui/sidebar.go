@@ -90,8 +90,8 @@ const doubleClickWindow = 500 * time.Millisecond
 // sidebar is the hidable patch/performance browser at the left of the
 // window: a PATCH/PERFORMANCE tab bar, two subtab rows with one subtab per
 // available patch group (USER, PR-A, ... XP-D) and a scrollable list of
-// all patches (128, or 256 on expansion boards) or performances (32) of
-// the selected group.
+// all patches (128, or the configured expansion board's patch count on
+// expansion slots) or performances (32) of the selected group.
 // Double-clicking an entry reports it through OnSelect.
 type sidebar struct {
 	visible bool
@@ -267,13 +267,18 @@ func (s *sidebar) groupHeader() string {
 }
 
 // entryCount returns the number of entries of the current list: 128
-// patches (256 on expansion boards, which hold two halves of 128) or 32
-// performances.
+// patches, 32 performances, or — on expansion slots — the patch count of
+// the configured board (ExpansionPatchCount when no board is configured or
+// its patch list has not been transcribed).
 func (s *sidebar) entryCount() int {
 	if s.kind == sidebarPerformance {
 		return jv1080.PerformanceCount
 	}
-	if jv1080.IsExpansionBank(sidebarGroups[s.group].bank) {
+	bank := sidebarGroups[s.group].bank
+	if jv1080.IsExpansionBank(bank) {
+		if model, ok := s.boards[bank]; ok {
+			return jv1080.BoardPatchCount(model)
+		}
 		return jv1080.ExpansionPatchCount
 	}
 	return jv1080.PatchCount
